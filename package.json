@@ -1,0 +1,23 @@
+{
+  "name": "parkit",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "vite build --config vite.server.config.js",
+    "preview": "vite preview",
+    "devvit:upload": "npx devvit upload",
+    "devvit:playtest": "npx devvit playtest"
+  },
+  "dependencies": {
+    "@devvit/web": "^0.15.6",
+    "express": "^5.3.0",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "vite": "^6.1.0"
+  }
+}

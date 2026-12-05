@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.parkit-local-db.json
+*.log
+.env
