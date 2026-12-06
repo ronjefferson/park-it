@@ -5,7 +5,13 @@ import * as THREE from 'three';
 import { VEHICLE_SIZES } from './levels.js';
 import { TRUCK_SPEC } from './physics.js';
 import { DAILY_THEMES } from './daily.js';
-import { buildBiomeEnvironment, getBiomePalette } from './biomes.js';
+import {
+  buildBiomeEnvironment,
+  computeLotEntrance,
+  getBiomePalette,
+  createUrbanFacadeTexture,
+  createSidewalkTexture,
+} from './biomes.js';
 import {
   createSculptedLoft,
   createFlushPanelsGeo,
@@ -124,50 +130,47 @@ function createHazardTexture() {
 function createTargetDecalTexture(showExitChevron = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
-  canvas.height = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, 256, 512);
+  ctx.clearRect(0, 0, 256, 256);
 
-  // Subtle diagonal hatch inside target bay
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 10;
-  for (let y = -256; y < 768; y += 44) {
-    ctx.beginPath();
-    ctx.moveTo(20, y);
-    ctx.lineTo(236, y + 180);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Crisp circle + P
-  const centerY = showExitChevron ? 220 : 256;
+  // Crisp circular P emblem (rendered at 1:1 aspect ratio so it is NEVER stretched on trucks!)
   ctx.beginPath();
-  ctx.arc(128, centerY, 64, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255,255,255,0.88)';
-  ctx.lineWidth = 10;
+  ctx.arc(128, 128, 78, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 12;
   ctx.stroke();
 
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.font = '800 80px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.font = '800 96px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('P', 128, centerY + 4);
+  ctx.fillText('P', 128, 133);
 
-  // For reverse/garage bays, draw crisp exit-facing chevrons near the aisle mouth (+Z -> bottom of canvas)
-  // indicating the car's FRONT must face out toward the aisle!
-  if (showExitChevron) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = 12;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const cy of [388, 434]) {
-      ctx.beginPath();
-      ctx.moveTo(76, cy - 22);
-      ctx.lineTo(128, cy + 16);
-      ctx.lineTo(180, cy - 22);
-      ctx.stroke();
-    }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createTargetChevronTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 128);
+
+  // Crisp exit-facing chevrons near the bay mouth (+Z -> bottom of canvas)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const cy of [44, 90]) {
+    ctx.beginPath();
+    ctx.moveTo(64, cy - 24);
+    ctx.lineTo(128, cy + 16);
+    ctx.lineTo(192, cy - 24);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1773,8 +1776,8 @@ export class GameScene {
     this.frontFasciaTex = createFrontFasciaTexture();
     this.rearFasciaTex = createRearFasciaTexture();
     this.hazardTex = createHazardTexture();
-    this.targetTex = createTargetDecalTexture(false);
-    this.targetGarageTex = createTargetDecalTexture(true);
+    this.targetTex = createTargetDecalTexture();
+    this.targetChevronTex = createTargetChevronTexture();
     this.arrowTex = createArrowTexture();
     this.startTex = createStartTexture();
     this.headlightBeamTex = createHeadlightBeamTexture();
@@ -1786,7 +1789,7 @@ export class GameScene {
       getContactShadowTex(),
       this.hazardTex,
       this.targetTex,
-      this.targetGarageTex,
+      this.targetChevronTex,
       this.arrowTex,
       this.startTex,
       this.headlightBeamTex,
@@ -1858,9 +1861,6 @@ export class GameScene {
     this.isTruckMode = false;
     this.currentTheme = DAILY_THEMES[0];
 
-    // Subtle steering trajectory arc guide (shows front turn radius cleanly!)
-    this._createSteerGuide();
-
     // Fixed object pools for bump sparks & tire marks (zero GPU allocations during play!)
     this._initFxPools();
 
@@ -1920,31 +1920,6 @@ export class GameScene {
     fill.position.set(-20, 18, -22);
     this.scene.add(fill);
     this.rimLight = fill;
-  }
-
-  _createSteerGuide() {
-    const maxPts = 11;
-    const makePair = (color, opacity) => {
-      const geoL = new THREE.BufferGeometry();
-      const geoR = new THREE.BufferGeometry();
-      geoL.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 3), 3));
-      geoR.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 3), 3));
-      const mat = new THREE.LineBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        depthWrite: false,
-      });
-      const lineL = new THREE.Line(geoL, mat);
-      const lineR = new THREE.Line(geoR, mat);
-      lineL.frustumCulled = false;
-      lineR.frustumCulled = false;
-      this.scene.add(lineL, lineR);
-      return { lineL, lineR, mat };
-    };
-
-    this.guideFwd = makePair(0xfef08a, 0.4);
-    this.guideRev = makePair(0x7dd3fc, 0.32);
   }
 
   _initFxPools() {
@@ -2104,7 +2079,10 @@ export class GameScene {
     this.scene.fog.color.setHex(t.fogHex);
     this.sunLight.color.setHex(t.sunColor);
     this.sunLight.intensity = t.sunIntensity;
-    this.sunLight.position.set(t.sunPos[0], t.sunPos[1], t.sunPos[2]);
+    this._sunBasePos = new THREE.Vector3(t.sunPos[0], t.sunPos[1], t.sunPos[2]);
+    this.sunLight.position.copy(this._sunBasePos);
+    this.sunLight.target.position.set(0, 0, 0);
+    if (!this.sunLight.target.parent) this.scene.add(this.sunLight.target);
     this.hemiLight.color.setHex(t.hemiSky);
     this.hemiLight.groundColor.setHex(t.hemiGround);
     this.hemiLight.intensity = t.hemiIntensity;
@@ -2121,6 +2099,7 @@ export class GameScene {
     this._applyAtmosphere(level.theme || DAILY_THEMES[0]);
 
     this.isTruckMode = Boolean(level.isTruck);
+    this.isFreeRoam = Boolean(level.isFreeRoam);
     if (this.headlightBeamL && this.headlightBeamR) {
       const zBeam = this.isTruckMode ? 6.85 : 6.15;
       const xBeam = this.isTruckMode ? 0.72 : 0.58;
@@ -2135,84 +2114,124 @@ export class GameScene {
     this.ghostTruck.trailer.visible = false;
 
     // Expand sun shadow frustum & fog range cleanly for larger lots, freight yards & Free Roam city
-    const shadowHalf = level.isFreeRoam ? 54 : this.isTruckMode ? 46 : 36;
+    const shadowHalf = level.isFreeRoam ? 58 : this.isTruckMode ? 46 : 36;
     this.sunLight.shadow.camera.left = -shadowHalf;
     this.sunLight.shadow.camera.right = shadowHalf;
     this.sunLight.shadow.camera.top = shadowHalf;
     this.sunLight.shadow.camera.bottom = -shadowHalf;
-    this.sunLight.shadow.camera.far = level.isFreeRoam ? 175 : this.isTruckMode ? 155 : 120;
+    this.sunLight.shadow.camera.far = level.isFreeRoam ? 200 : this.isTruckMode ? 155 : 120;
     this.sunLight.shadow.camera.updateProjectionMatrix();
-    this.scene.fog.near = level.isFreeRoam ? 92 : this.isTruckMode ? 88 : 68;
-    this.scene.fog.far = level.isFreeRoam ? 235 : this.isTruckMode ? 228 : 184;
+    this.scene.fog.near = level.isFreeRoam ? 112 : this.isTruckMode ? 88 : 68;
+    this.scene.fog.far = level.isFreeRoam ? 280 : this.isTruckMode ? 228 : 184;
 
     const { width, height } = level.lot;
     const biomeId = level.biome || (level.isTruck ? 'industrial' : 'suburb');
     const biomePal = getBiomePalette(biomeId);
 
-    // Seamless infinite-feeling surround terrain plane extending well past fog horizon
-    const surroundMat = new THREE.MeshStandardMaterial({
-      color: biomePal.surround,
-      roughness: 0.94,
-    });
-    const surround = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), surroundMat);
-    surround.rotation.x = -Math.PI / 2;
-    surround.position.y = -0.18;
-    surround.receiveShadow = true;
-    this.levelGroup.add(surround);
-
-    // Biome-matched sidewalk / gravel / boardwalk apron around the lot
-    const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: biomePal.sidewalk,
-      roughness: 0.88,
-    });
-    const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(width + 4.6, 0.28, height + 4.6), sidewalkMat);
-    sidewalk.position.y = -0.15;
-    sidewalk.receiveShadow = true;
-    this.levelGroup.add(sidewalk);
-
-    // Clean matte dark charcoal low-poly asphalt (makes vibrant low-poly cars & crisp white lines pop!)
-    this.asphaltTex.repeat.set(width / 6.5, height / 6.5);
-    const asphaltMat = new THREE.MeshStandardMaterial({
-      map: this.asphaltTex,
-      roughness: this.currentTheme.asphaltRoughness ?? 0.86,
-      metalness: this.currentTheme.id === 'overcast' ? 0.12 : 0.04,
-    });
-    const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(width, height), asphaltMat);
-    asphalt.rotation.x = -Math.PI / 2;
-    asphalt.position.y = 0.01;
-    asphalt.receiveShadow = true;
-    this.levelGroup.add(asphalt);
-
-    // Perimeter curb walls (skipped in Free Roam City so streets blend seamlessly into downtown sidewalks!)
+    // Perimeter curb materials
     const curbMat = new THREE.MeshStandardMaterial({ color: biomePal.curb, roughness: 0.8, flatShading: true });
     const curbCapMat = new THREE.MeshStandardMaterial({ color: biomePal.curbCap, roughness: 0.72, flatShading: true });
+
     if (level.isFreeRoam) {
-      // Low realistic city sidewalk edge curbing around the drivable downtown district
-      const swT = 2.4;
-      const swH = 0.22;
-      const swMat = new THREE.MeshStandardMaterial({ color: 0xcbd2d9, roughness: 0.86, flatShading: true });
-      const swSides = [
-        { x: 0, z: -(height * 0.5 + swT * 0.5), w: width + swT * 2, d: swT },
-        { x: 0, z:  (height * 0.5 + swT * 0.5), w: width + swT * 2, d: swT },
-        { x: -(width * 0.5 + swT * 0.5), z: 0, w: swT, d: height },
-        { x:  (width * 0.5 + swT * 0.5), z: 0, w: swT, d: height },
-      ];
-      for (const s of swSides) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(s.w, swH, s.d), swMat);
-        m.position.set(s.x, swH * 0.5 - 0.01, s.z);
-        m.receiveShadow = true;
-        this.levelGroup.add(m);
-      }
+      // Unified seamless metropolis road surface: ONE continuous asphalt plane stretching
+      // straight through the entire city with zero yard slab, zero apron, and zero elevation step!
+      const horizonRoadMat = new THREE.MeshStandardMaterial({
+        color: 0x3b3f47,
+        roughness: this.currentTheme.asphaltRoughness ?? 0.86,
+      });
+      const horizonRoad = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), horizonRoadMat);
+      horizonRoad.rotation.x = -Math.PI / 2;
+      horizonRoad.position.y = -0.04;
+      horizonRoad.receiveShadow = true;
+      this.levelGroup.add(horizonRoad);
+
+      const citySpan = 520;
+      this.asphaltTex.repeat.set(citySpan / 6.5, citySpan / 6.5);
+      const asphaltMat = new THREE.MeshStandardMaterial({
+        map: this.asphaltTex,
+        roughness: this.currentTheme.asphaltRoughness ?? 0.86,
+        metalness: this.currentTheme.id === 'overcast' ? 0.12 : 0.04,
+      });
+      const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(citySpan, citySpan), asphaltMat);
+      asphalt.rotation.x = -Math.PI / 2;
+      asphalt.position.y = 0.01;
+      asphalt.receiveShadow = true;
+      this.levelGroup.add(asphalt);
+
       this._buildFreeRoamCityDetails(level, biomePal);
     } else {
+      // Seamless infinite-feeling surround terrain plane extending well past fog horizon
+      const surroundMat = new THREE.MeshStandardMaterial({
+        color: biomePal.surround,
+        roughness: 0.94,
+      });
+      const surround = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), surroundMat);
+      surround.rotation.x = -Math.PI / 2;
+      surround.position.y = -0.18;
+      surround.receiveShadow = true;
+      this.levelGroup.add(surround);
+
+      // Biome-matched sidewalk / gravel / boardwalk apron around the lot
+      const sidewalkMat = new THREE.MeshStandardMaterial({
+        color: biomePal.sidewalk,
+        roughness: 0.88,
+      });
+      const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(width + 4.6, 0.28, height + 4.6), sidewalkMat);
+      sidewalk.position.y = -0.15;
+      sidewalk.receiveShadow = true;
+      this.levelGroup.add(sidewalk);
+
+      // Clean matte dark charcoal low-poly asphalt (makes vibrant low-poly cars & crisp white lines pop!)
+      this.asphaltTex.repeat.set(width / 6.5, height / 6.5);
+      const asphaltMat = new THREE.MeshStandardMaterial({
+        map: this.asphaltTex,
+        roughness: this.currentTheme.asphaltRoughness ?? 0.86,
+        metalness: this.currentTheme.id === 'overcast' ? 0.12 : 0.04,
+      });
+      const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(width, height), asphaltMat);
+      asphalt.rotation.x = -Math.PI / 2;
+      asphalt.position.y = 0.01;
+      asphalt.receiveShadow = true;
+      this.levelGroup.add(asphalt);
+
       const wallT = 0.6;
       const wallH = 0.48;
+      const entrance = computeLotEntrance(level);
       const walls = [
         { x: 0, z: -(height * 0.5 + wallT * 0.5), w: width + wallT * 2, d: wallT },
-        { x: 0, z:  (height * 0.5 + wallT * 0.5), w: width + wallT * 2, d: wallT },
-        { x: -(width * 0.5 + wallT * 0.5), z: 0, w: wallT, d: height },
-        { x:  (width * 0.5 + wallT * 0.5), z: 0, w: wallT, d: height },
+        { x: (width * 0.5 + wallT * 0.5), z: 0, w: wallT, d: height },
       ];
+      if (entrance && entrance.side === 'south') {
+        const halfW = width * 0.5;
+        const leftEnd = entrance.x - entrance.gateW * 0.5;
+        const rightStart = entrance.x + entrance.gateW * 0.5;
+        const minX = -(halfW + wallT);
+        const maxX = halfW + wallT;
+        if (leftEnd - minX > 0.4) {
+          walls.push({ x: (minX + leftEnd) * 0.5, z: height * 0.5 + wallT * 0.5, w: leftEnd - minX, d: wallT });
+        }
+        if (maxX - rightStart > 0.4) {
+          walls.push({ x: (rightStart + maxX) * 0.5, z: height * 0.5 + wallT * 0.5, w: maxX - rightStart, d: wallT });
+        }
+        walls.push({ x: -(width * 0.5 + wallT * 0.5), z: 0, w: wallT, d: height });
+      } else if (entrance && entrance.side === 'west') {
+        const halfH = height * 0.5;
+        const topEnd = entrance.z - entrance.gateW * 0.5;
+        const botStart = entrance.z + entrance.gateW * 0.5;
+        if (topEnd - (-halfH) > 0.4) {
+          walls.push({ x: -(width * 0.5 + wallT * 0.5), z: (-halfH + topEnd) * 0.5, w: wallT, d: topEnd - (-halfH) });
+        }
+        if (halfH - botStart > 0.4) {
+          walls.push({ x: -(width * 0.5 + wallT * 0.5), z: (botStart + halfH) * 0.5, w: wallT, d: halfH - botStart });
+        }
+        walls.push({ x: 0, z: height * 0.5 + wallT * 0.5, w: width + wallT * 2, d: wallT });
+      } else {
+        walls.push(
+          { x: 0, z: (height * 0.5 + wallT * 0.5), w: width + wallT * 2, d: wallT },
+          { x: -(width * 0.5 + wallT * 0.5), z: 0, w: wallT, d: height }
+        );
+      }
+
       for (const wl of walls) {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(wl.w, wallH, wl.d), curbMat);
         mesh.position.set(wl.x, wallH * 0.5, wl.z);
@@ -2225,6 +2244,52 @@ export class GameScene {
         cap.castShadow = true;
         this.levelGroup.add(cap);
       }
+
+      // Flush driveway apron crossing the lot sidewalk + closed automated parking barrier gate
+      if (entrance) {
+        const apronMat = new THREE.MeshStandardMaterial({ color: 0x333b48, roughness: 0.88 });
+        const gateGroup = new THREE.Group();
+        if (entrance.side === 'west') {
+          gateGroup.position.set(-(width * 0.5 + wallT * 0.5), 0, entrance.z);
+          gateGroup.rotation.y = -Math.PI / 2;
+        } else {
+          gateGroup.position.set(entrance.x, 0, height * 0.5 + wallT * 0.5);
+        }
+
+        // Sloped/flush asphalt apron bridging from lot edge across the 2.3m sidewalk out to the biome driveway
+        const apron = new THREE.Mesh(new THREE.BoxGeometry(entrance.gateW, 0.16, 2.7), apronMat);
+        apron.position.set(0, -0.072, 1.05);
+        apron.receiveShadow = true;
+        gateGroup.add(apron);
+
+        // Automated yellow entry kiosk + opposite rest stanchion
+        const kioskMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.48, flatShading: true });
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.4, flatShading: true });
+        const kiosk = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.24, 0.46), kioskMat);
+        kiosk.position.set(entrance.gateW * 0.5 + 0.12, 0.62, 0);
+        kiosk.castShadow = true;
+        gateGroup.add(kiosk);
+
+        const restPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.02, 0.24), postMat);
+        restPost.position.set(-(entrance.gateW * 0.5 + 0.08), 0.51, 0);
+        restPost.castShadow = true;
+        gateGroup.add(restPost);
+
+        // Striped red-and-white closed barrier arm spanning the driveway opening
+        const redArmMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45, flatShading: true });
+        const whiteArmMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, flatShading: true });
+        const armSpan = entrance.gateW - 0.1;
+        const segCount = Math.max(6, Math.round(armSpan / 0.72));
+        const segW = armSpan / segCount;
+        for (let i = 0; i < segCount; i++) {
+          const sx = -armSpan * 0.5 + segW * (i + 0.5);
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(segW + 0.005, 0.13, 0.08), i % 2 === 0 ? redArmMat : whiteArmMat);
+          seg.position.set(sx, 0.96, 0);
+          seg.castShadow = true;
+          gateGroup.add(seg);
+        }
+        this.levelGroup.add(gateGroup);
+      }
     }
 
     // Build rich surrounding biome scenery (City towers, Suburban homes, Rural barn/silo, Industrial yard, Coastal pier!)
@@ -2232,6 +2297,7 @@ export class GameScene {
 
     // Crisp bright white painted parking bays + tapered low-poly wheel stops
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.92 });
+    const streetTickMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.72 });
     const stopperMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, flatShading: true });
     for (const bay of level.bays) {
       const bw = bay.width || 2.9;
@@ -2240,26 +2306,48 @@ export class GameScene {
       bayGroup.position.set(bay.x, 0.02, bay.z);
       bayGroup.rotation.y = bay.rot || 0;
 
-      const lineT = 0.12;
-      const sideGeo = new THREE.PlaneGeometry(lineT, bl);
-      sideGeo.rotateX(-Math.PI / 2);
-      const leftL = new THREE.Mesh(sideGeo, lineMat);
-      leftL.position.x = -bw * 0.5;
-      const rightL = new THREE.Mesh(sideGeo, lineMat);
-      rightL.position.x = bw * 0.5;
-      const backGeo = new THREE.PlaneGeometry(bw + lineT, lineT);
-      backGeo.rotateX(-Math.PI / 2);
-      const backL = new THREE.Mesh(backGeo, lineMat);
-      backL.position.z = -bl * 0.5;
+      if (level.isFreeRoam && bay.parallel) {
+        // Authentic urban street-side parallel parking T-ticks (no parking-lot U-box or wheel stops!)
+        const lineT = 0.11;
+        const endGeo = new THREE.PlaneGeometry(bw * 0.86, lineT);
+        endGeo.rotateX(-Math.PI / 2);
+        const frontTick = new THREE.Mesh(endGeo, streetTickMat);
+        frontTick.position.z = bl * 0.5;
+        const backTick = new THREE.Mesh(endGeo, streetTickMat);
+        backTick.position.z = -bl * 0.5;
 
-      bayGroup.add(leftL, rightL, backL);
+        const cornerGeo = new THREE.PlaneGeometry(lineT, 0.85);
+        cornerGeo.rotateX(-Math.PI / 2);
+        for (const sx of [-bw * 0.43, bw * 0.43]) {
+          for (const sz of [-(bl * 0.5 - 0.42), bl * 0.5 - 0.42]) {
+            const cTick = new THREE.Mesh(cornerGeo, streetTickMat);
+            cTick.position.set(sx, 0, sz);
+            bayGroup.add(cTick);
+          }
+        }
+        bayGroup.add(frontTick, backTick);
+      } else {
+        const lineT = 0.12;
+        const sideGeo = new THREE.PlaneGeometry(lineT, bl);
+        sideGeo.rotateX(-Math.PI / 2);
+        const leftL = new THREE.Mesh(sideGeo, lineMat);
+        leftL.position.x = -bw * 0.5;
+        const rightL = new THREE.Mesh(sideGeo, lineMat);
+        rightL.position.x = bw * 0.5;
+        const backGeo = new THREE.PlaneGeometry(bw + lineT, lineT);
+        backGeo.rotateX(-Math.PI / 2);
+        const backL = new THREE.Mesh(backGeo, lineMat);
+        backL.position.z = -bl * 0.5;
 
-      if (!bay.isTarget && bl < 5.9) {
-        const stop = new THREE.Mesh(createTaperedBox(bw * 0.62, bw * 0.54, 0.12, 0.2, 0.12), stopperMat);
-        stop.position.set(0, 0.06, -bl * 0.5 + 0.58);
-        stop.castShadow = true;
-        stop.receiveShadow = true;
-        bayGroup.add(stop);
+        bayGroup.add(leftL, rightL, backL);
+
+        if (!bay.isTarget && bl < 5.9 && !bay.parallel) {
+          const stop = new THREE.Mesh(createTaperedBox(bw * 0.62, bw * 0.54, 0.12, 0.2, 0.12), stopperMat);
+          stop.position.set(0, 0.06, -bl * 0.5 + 0.58);
+          stop.castShadow = true;
+          stop.receiveShadow = true;
+          bayGroup.add(stop);
+        }
       }
       this.levelGroup.add(bayGroup);
     }
@@ -2465,68 +2553,137 @@ export class GameScene {
   }
 
   _buildFreeRoamCityDetails(level, biomePal) {
-    // 1. Real downtown road lane markings (yellow dashed avenue centerlines + white pedestrian crosswalks)
-    const dashMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.82 });
-    const cwMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.85 });
+    const isNight = Boolean(this.currentTheme?.isNight);
+    const isGolden = this.currentTheme?.id === 'golden';
 
-    const addDashLine = (x1, z1, x2, z2) => {
+    // 1. Continuous downtown avenue markings (double-yellow centerlines, zebra crosswalks & stop bars!)
+    const yellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.86 });
+    const cwMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.86 });
+
+    const addDoubleYellow = (x1, z1, x2, z2) => {
       const len = Math.hypot(x2 - x1, z2 - z1);
-      const count = Math.max(2, Math.floor(len / 3.8));
+      if (len < 0.5) return;
+      const cx = (x1 + x2) * 0.5;
+      const cz = (z1 + z2) * 0.5;
       const ang = Math.atan2(x2 - x1, z2 - z1);
-      const geo = new THREE.PlaneGeometry(0.18, 1.85);
+      const nx = Math.cos(ang);
+      const nz = -Math.sin(ang);
+      const geo = new THREE.PlaneGeometry(0.13, len);
       geo.rotateX(-Math.PI / 2);
-      for (let i = 0; i <= count; i++) {
-        const t = i / count;
-        const m = new THREE.Mesh(geo, dashMat);
-        m.position.set(x1 + (x2 - x1) * t, 0.021, z1 + (z2 - z1) * t);
-        m.rotation.y = ang;
-        this.levelGroup.add(m);
+      for (const side of [-0.16, 0.16]) {
+        const line = new THREE.Mesh(geo, yellowMat);
+        line.position.set(cx + nx * side, 0.022, cz + nz * side);
+        line.rotation.y = ang;
+        this.levelGroup.add(line);
       }
     };
 
-    // Central Main Street (x = 0) & Market Avenue (z = 0), broken cleanly around crossroads
-    addDashLine(0, -34, 0, -11.5);
-    addDashLine(0, 11.5, 0, 34);
-    addDashLine(-40, 0, -13.5, 0);
-    addDashLine(13.5, 0, 40, 0);
-    // Outer loop avenue centerlines
-    addDashLine(-35, -31.5, -5.5, -31.5);
-    addDashLine(5.5, -31.5, 35, -31.5);
-    addDashLine(-35, 31.5, -5.5, 31.5);
-    addDashLine(5.5, 31.5, 35, 31.5);
-    addDashLine(-36.5, -26, -36.5, -5.5);
-    addDashLine(-36.5, 5.5, -36.5, 26);
-    addDashLine(36.5, -26, 36.5, -5.5);
-    addDashLine(36.5, 5.5, 36.5, 26);
+    // Main St (x=0), West St (x=-54), East St (x=+54) — broken cleanly before every crosswalk
+    for (const ax of [-54, 0, 54]) {
+      addDoubleYellow(ax, -32.4, ax, -9.6);
+      addDoubleYellow(ax,   9.6, ax, 32.4);
+    }
+    // Market St (z=0), North Ave (z=-42), South Ave (z=+42) — broken cleanly before every crosswalk
+    for (const sz of [-42, 0, 42]) {
+      addDoubleYellow(-44.4, sz, -10.6, sz);
+      addDoubleYellow( 10.6, sz,  44.4, sz);
+    }
 
-    // Crisp striped pedestrian crosswalks
-    const stripeGeo = new THREE.PlaneGeometry(0.45, 2.5);
+    // Crisp curb-to-curb zebra pedestrian crosswalks + right-hand traffic white stop bars
+    const stripeGeo = new THREE.PlaneGeometry(0.46, 2.3);
     stripeGeo.rotateX(-Math.PI / 2);
     for (const cw of level.crosswalks || []) {
+      const cwW = cw.width || 11.6;
       const cg = new THREE.Group();
-      cg.position.set(cw.x, 0.022, cw.z);
+      cg.position.set(cw.x, 0.023, cw.z);
       cg.rotation.y = cw.rot || 0;
-      const n = Math.max(4, Math.floor((cw.width || 11) / 1.15));
+      const n = Math.max(7, Math.round(cwW / 1.15));
       for (let i = 0; i < n; i++) {
-        const ox = -cw.width * 0.44 + (cw.width * 0.88 * i) / Math.max(1, n - 1);
+        const ox = -cwW * 0.46 + (cwW * 0.92 * i) / Math.max(1, n - 1);
         const s = new THREE.Mesh(stripeGeo, cwMat);
         s.position.x = ox;
         cg.add(s);
       }
+      if (cw.stopBarOffset) {
+        const barW = cwW * 0.46;
+        const barGeo = new THREE.PlaneGeometry(barW, 0.34);
+        barGeo.rotateX(-Math.PI / 2);
+        const bar = new THREE.Mesh(barGeo, cwMat);
+        const laneOff = cwW * 0.25;
+        bar.position.set(cw.stopBarOffset > 0 ? laneOff : -laneOff, 0, cw.stopBarOffset);
+        cg.add(bar);
+      }
       this.levelGroup.add(cg);
     }
 
-    // 2. Four interior Downtown City Blocks (raised sidewalks, windowed buildings, awnings, parks & trees!)
-    const swMat = new THREE.MeshStandardMaterial({ color: 0xcbd2d9, roughness: 0.84, flatShading: true });
-    const parkMat = new THREE.MeshStandardMaterial({ color: biomePal.turf, roughness: 0.9, flatShading: true });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82, flatShading: true });
+    // 2. Downtown 4-way Traffic Signal Poles at central Main & Market intersection
+    const sigPoleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.6, flatShading: true });
+    const sigBoxMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6, flatShading: true });
+    const redGlow = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.2 });
+    const ambGlow = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.5 });
+    const grnGlow = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.2 });
+
+    for (let si = 0; si < (level.trafficLights || []).length; si++) {
+      const tl = level.trafficLights[si];
+      const tg = new THREE.Group();
+      tg.position.set(tl.x, 0.24, tl.z);
+      tg.rotation.y = tl.rot || 0;
+
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 5.4, 6), sigPoleMat);
+      mast.position.y = 2.7;
+      mast.castShadow = true;
+      tg.add(mast);
+
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.8, 6), sigPoleMat);
+      arm.rotation.z = Math.PI / 2;
+      arm.position.set(1.9, 5.15, 0);
+      arm.castShadow = true;
+      tg.add(arm);
+
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.08, 0.36), sigBoxMat);
+      housing.position.set(2.9, 4.9, 0);
+      housing.castShadow = true;
+      tg.add(housing);
+
+      const nsGreen = si % 2 === 0;
+      const lensGeo = new THREE.BoxGeometry(0.24, 0.22, 0.39);
+      const lTop = new THREE.Mesh(lensGeo, nsGreen ? ambGlow : redGlow);
+      lTop.position.set(2.9, 5.2, 0);
+      const lMid = new THREE.Mesh(lensGeo, ambGlow);
+      lMid.position.set(2.9, 4.9, 0);
+      const lBot = new THREE.Mesh(lensGeo, nsGreen ? grnGlow : ambGlow);
+      lBot.position.set(2.9, 4.6, 0);
+      tg.add(lTop, lMid, lBot);
+
+      this.levelGroup.add(tg);
+    }
+
+    // 3. Handcrafted Interior City Blocks (matching the exact architectural language of the metropolis!)
+    const baseSwTex = createSidewalkTexture();
+    const baseFacadeTex = createUrbanFacadeTexture(isNight, isGolden);
+    const curbRimMat = new THREE.MeshStandardMaterial({ color: 0x9aa5b4, roughness: 0.84, flatShading: true });
+    const parkMat = new THREE.MeshStandardMaterial({ color: biomePal.turf, roughness: 0.92, flatShading: true });
+    const stonePathMat = new THREE.MeshStandardMaterial({ color: 0xd8d5cd, roughness: 0.86, flatShading: true });
+    const fountainStoneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78, flatShading: true });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.18, metalness: 0.1 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.84, flatShading: true });
     const hvacMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72, flatShading: true });
-    const winColor = this.currentTheme?.isNight ? 0xfef08a : 0x64748b;
-    const winMat = new THREE.MeshStandardMaterial({
-      color: winColor,
-      emissive: this.currentTheme?.isNight ? 0xfde047 : 0x000000,
-      emissiveIntensity: this.currentTheme?.isNight ? 0.75 : 0,
-      roughness: 0.25,
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.82, flatShading: true });
+    const metalDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.5, flatShading: true });
+    const storefrontMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0xfef08a : 0x243042,
+      emissive: isNight ? 0xfde047 : 0x000000,
+      emissiveIntensity: isNight ? 0.55 : 0,
+      roughness: 0.22,
+    });
+    const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45, flatShading: true });
+    const planterMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85, flatShading: true });
+    const patioMat = new THREE.MeshStandardMaterial({ color: 0xd6b89c, roughness: 0.86, flatShading: true });
+    const glassShelterMat = new THREE.MeshStandardMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.45,
+      roughness: 0.15,
     });
 
     for (let bi = 0; bi < (level.cityBlocks || []).length; bi++) {
@@ -2534,74 +2691,301 @@ export class GameScene {
       const bg = new THREE.Group();
       bg.position.set(blk.x, 0, blk.z);
 
-      // Raised concrete city block sidewalk slab
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(blk.width, 0.26, blk.length), swMat);
-      slab.position.y = 0.13;
+      // Raised concrete city block sidewalk slab (exact 0.24m height matching outer city blocks!)
+      const slabTex = baseSwTex.clone();
+      slabTex.needsUpdate = true;
+      slabTex.repeat.set(Math.max(1, blk.width / 7.0), Math.max(1, blk.length / 7.0));
+      const slabMat = new THREE.MeshStandardMaterial({ map: slabTex, color: 0xe2e8f0, roughness: 0.86 });
+
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(blk.width, 0.24, blk.length), slabMat);
+      slab.position.y = 0.12;
       slab.castShadow = true;
       slab.receiveShadow = true;
       bg.add(slab);
 
-      if (blk.isPark) {
-        const lawn = new THREE.Mesh(
-          new THREE.BoxGeometry(blk.width - 2.2, 0.06, blk.length - 2.2),
+      const curbRim = new THREE.Mesh(new THREE.BoxGeometry(blk.width + 0.18, 0.12, blk.length + 0.18), curbRimMat);
+      curbRim.position.y = 0.06;
+      curbRim.receiveShadow = true;
+      bg.add(curbRim);
+
+      // Landscaped planter bed or sidewalk green buffer strip (parking lot & service yard edges)
+      if (blk.isPlanter || blk.isPlanterStrip) {
+        const padX = blk.width > 5 ? 1.4 : 0.8;
+        const padZ = blk.length > 5 ? 1.4 : 0.85;
+        const bed = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(0.8, blk.width - padX), 0.12, Math.max(0.8, blk.length - padZ)),
           parkMat
         );
-        lawn.position.y = 0.28;
-        lawn.receiveShadow = true;
-        bg.add(lawn);
+        bed.position.y = 0.28;
+        bed.receiveShadow = true;
+        bg.add(bed);
       }
 
-      // Stylized multi-story downtown buildings sitting cleanly inside the sidewalk block
+      // Downtown parking attendant / commercial gatehouse kiosk
+      if (blk.parkingBooth) {
+        const pb = blk.parkingBooth;
+        const boothBase = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.0, 1.75), hvacMat);
+        boothBase.position.set(pb.ox, 0.24 + 0.5, pb.oz);
+        boothBase.castShadow = true;
+        const boothGlass = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.15, 1.62), storefrontMat);
+        boothGlass.position.set(pb.ox, 0.24 + 1.55, pb.oz);
+        const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.22, 2.15), metalDarkMat);
+        boothRoof.position.set(pb.ox, 0.24 + 2.22, pb.oz);
+        boothRoof.castShadow = true;
+        bg.add(boothBase, boothGlass, boothRoof);
+      }
+
+      // Civic Park: manicured lawn, crossing stone paths & tiered stone fountain
+      if (blk.parkRect) {
+        const pr = blk.parkRect;
+        const lawn = new THREE.Mesh(new THREE.BoxGeometry(pr.w, 0.06, pr.d), parkMat);
+        lawn.position.set(pr.ox, 0.27, pr.oz);
+        lawn.receiveShadow = true;
+        bg.add(lawn);
+
+        // Criss-crossing stone footpaths
+        const pathX = new THREE.Mesh(new THREE.BoxGeometry(pr.w + 0.4, 0.025, 2.2), stonePathMat);
+        pathX.position.set(pr.ox, 0.305, pr.oz);
+        pathX.receiveShadow = true;
+        const pathZ = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.025, pr.d + 0.4), stonePathMat);
+        pathZ.position.set(pr.ox, 0.305, pr.oz);
+        pathZ.receiveShadow = true;
+        bg.add(pathX, pathZ);
+
+        if (pr.hasFountain) {
+          const plaza = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.2, 0.05, 16), stonePathMat);
+          plaza.position.set(pr.ox, 0.31, pr.oz);
+          plaza.receiveShadow = true;
+          const basinRim = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 0.46, 12), fountainStoneMat);
+          basinRim.position.set(pr.ox, 0.55, pr.oz);
+          basinRim.castShadow = true;
+          const waterPool = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.52, 0.4, 12), waterMat);
+          waterPool.position.set(pr.ox, 0.59, pr.oz);
+          const centerPed = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 1.25, 8), fountainStoneMat);
+          centerPed.position.set(pr.ox, 0.96, pr.oz);
+          centerPed.castShadow = true;
+          const upperBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.45, 0.22, 10), fountainStoneMat);
+          upperBowl.position.set(pr.ox, 1.48, pr.oz);
+          upperBowl.castShadow = true;
+          const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.55, 8), waterMat);
+          spout.position.set(pr.ox, 1.78, pr.oz);
+          bg.add(plaza, basinRim, waterPool, centerPed, upperBowl, spout);
+        }
+      }
+
+      // Old Town Corner Café Patio with bistro umbrellas & tables
+      if (blk.cafePatio) {
+        const cp = blk.cafePatio;
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(cp.w, 0.04, cp.d), patioMat);
+        pad.position.set(cp.ox, 0.26, cp.oz);
+        pad.receiveShadow = true;
+        bg.add(pad);
+
+        const umbColors = [0xdc2626, 0x0ea5e9, 0xf59e0b];
+        const tables = [
+          { dx: -1.0, dz: -1.4 },
+          { dx:  0.9, dz: -0.2 },
+          { dx: -0.8, dz:  1.4 },
+        ];
+        for (let ui = 0; ui < tables.length; ui++) {
+          const tb = tables[ui];
+          const tx = cp.ox + tb.dx;
+          const tz = cp.oz + tb.dz;
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.05, 6), metalDarkMat);
+          post.position.set(tx, 0.26 + 1.02, tz);
+          const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.07, 8), fountainStoneMat);
+          tableTop.position.set(tx, 0.26 + 0.78, tz);
+          tableTop.castShadow = true;
+          const umbMat = new THREE.MeshStandardMaterial({ color: umbColors[ui % umbColors.length], roughness: 0.65, flatShading: true });
+          const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.02, 0.45, 7), umbMat);
+          canopy.position.set(tx, 0.26 + 2.15, tz);
+          canopy.castShadow = true;
+          bg.add(post, tableTop, canopy);
+        }
+      }
+
+      // Commerce Plaza Commercial Loading Dock Facade (East wall facing recessed freight courtyard)
+      if (blk.loadingDock) {
+        const ld = blk.loadingDock;
+        const dockPlatform = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.92, ld.length), hvacMat);
+        dockPlatform.position.set(ld.ox, 0.24 + 0.46, ld.oz);
+        dockPlatform.castShadow = true;
+        dockPlatform.receiveShadow = true;
+        bg.add(dockPlatform);
+
+        // Overhead steel loading canopy
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.22, ld.length + 0.4), metalDarkMat);
+        canopy.position.set(ld.ox + 0.45, 0.24 + 4.35, ld.oz);
+        canopy.castShadow = true;
+        bg.add(canopy);
+
+        // Corrugated roll-up freight bay doors + yellow/black dock bumpers
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.6, metalness: 0.25 });
+        const hazardMat = new THREE.MeshStandardMaterial({ map: this.hazardTex, roughness: 0.6 });
+        const doorOffsets = ld.doors === 3 ? [-5.6, 0.0, 5.6] : [-3.2, 3.2];
+        for (const dz of doorOffsets) {
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.4, 3.6), metalDarkMat);
+          frame.position.set(ld.ox - 0.35, 0.24 + 2.5, ld.oz + dz);
+          const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 3.2), doorMat);
+          door.position.set(ld.ox - 0.26, 0.24 + 2.45, ld.oz + dz);
+          const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, 3.5), hazardMat);
+          bumper.position.set(ld.ox + 0.56, 0.24 + 0.72, ld.oz + dz);
+          bg.add(frame, door, bumper);
+        }
+      }
+
+      // Cohesive Multi-Story Downtown Buildings (shared window texture + podiums + setbacks + water towers!)
       for (const b of blk.buildings || []) {
+        const baseY = 0.24;
         const wallMat = new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.76, flatShading: true });
         const awnMat = new THREE.MeshStandardMaterial({ color: b.awning, roughness: 0.62, flatShading: true });
 
-        const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), wallMat);
-        body.position.set(b.ox, 0.26 + b.h * 0.5, b.oz);
+        // Clone window texture with proportional repeat so windows are crisp and never stretched
+        const bTex = baseFacadeTex.clone();
+        bTex.needsUpdate = true;
+        bTex.repeat.set(Math.max(1, Math.round(b.w / 6.2)), Math.max(1, Math.round(Math.max(3, b.h - 2.4) / 6.4)));
+        const bWinMat = new THREE.MeshStandardMaterial({
+          color: b.color,
+          map: bTex,
+          emissive: isNight ? 0xfef08a : 0x000000,
+          emissiveMap: bTex,
+          emissiveIntensity: isNight ? 0.5 : 0,
+          roughness: b.modern ? 0.3 : 0.46,
+        });
+        const bodyMats = [bWinMat, bWinMat, roofMat, roofMat, bWinMat, bWinMat];
+
+        const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), bodyMats);
+        body.position.set(b.ox, baseY + b.h * 0.5, b.oz);
         body.castShadow = true;
         body.receiveShadow = true;
         bg.add(body);
 
+        // Ground-floor architectural masonry podium & dark glass retail storefronts
+        const podium = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 2.4, b.d + 0.24), wallMat);
+        podium.position.set(b.ox, baseY + 1.2, b.oz);
+        podium.castShadow = true;
+        podium.receiveShadow = true;
+        bg.add(podium);
+
+        const shopGlass = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 1.48, b.d + 0.3), storefrontMat);
+        shopGlass.position.set(b.ox, baseY + 1.04, b.oz);
+        bg.add(shopGlass);
+
         // Ground-floor colorful shop awning wrap
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.55, 0.34, b.d + 0.55), awnMat);
-        awning.position.set(b.ox, 0.26 + 2.35, b.oz);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.72, 0.32, b.d + 0.72), awnMat);
+        awning.position.set(b.ox, baseY + 2.44, b.oz);
         awning.castShadow = true;
         bg.add(awning);
 
-        // Rooftop parapet cap & mechanical penthouse
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 0.26, b.d + 0.24), roofMat);
-        roof.position.set(b.ox, 0.26 + b.h + 0.13, b.oz);
+        // Rooftop parapet cap
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 0.28, b.d + 0.24), roofMat);
+        roof.position.set(b.ox, baseY + b.h + 0.14, b.oz);
         roof.castShadow = true;
         bg.add(roof);
 
-        const hvac = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.42, 1.1, b.d * 0.42), hvacMat);
-        hvac.position.set(b.ox + b.w * 0.1, 0.26 + b.h + 0.8, b.oz - b.d * 0.1);
+        let topY = baseY + b.h + 0.28;
+        // Optional architectural upper setback penthouse
+        if (b.setback) {
+          const sbH = 2.3;
+          const sb = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.68, sbH, b.d * 0.68), bodyMats);
+          sb.position.set(b.ox, topY + sbH * 0.5, b.oz);
+          sb.castShadow = true;
+          bg.add(sb);
+          const sbRoof = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.7, 0.22, b.d * 0.7), roofMat);
+          sbRoof.position.set(b.ox, topY + sbH + 0.11, b.oz);
+          bg.add(sbRoof);
+          topY += sbH + 0.22;
+        }
+
+        // Mechanical penthouse / HVAC box
+        const hvac = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.34, 0.95, b.d * 0.34), hvacMat);
+        hvac.position.set(b.ox + b.w * 0.12, topY + 0.47, b.oz - b.d * 0.1);
         hvac.castShadow = true;
         bg.add(hvac);
 
-        // Crisp banded facade windows on all 4 sides
-        const floors = Math.max(1, Math.floor((b.h - 2.6) / 2.2));
-        for (let fl = 0; fl < floors; fl++) {
-          const fy = 0.26 + 3.6 + fl * 2.15;
-          if (fy > 0.26 + b.h - 0.8) break;
-          const fbStrip = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.78, 0.95, b.d + 0.06), winMat);
-          fbStrip.position.set(b.ox, fy, b.oz);
-          const lrStrip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.06, 0.95, b.d * 0.78), winMat);
-          lrStrip.position.set(b.ox, fy, b.oz);
-          bg.add(fbStrip, lrStrip);
+        // Classic NYC-style wooden rooftop water tower on Old Town landmark!
+        if (b.waterTower) {
+          const wx = b.ox - b.w * 0.16;
+          const wz = b.oz + b.d * 0.14;
+          for (const lx of [-0.45, 0.45]) {
+            for (const lz of [-0.45, 0.45]) {
+              const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.3, 5), metalDarkMat);
+              leg.position.set(wx + lx, topY + 0.65, wz + lz);
+              bg.add(leg);
+            }
+          }
+          const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.92, 1.65, 10), woodMat);
+          tank.position.set(wx, topY + 2.05, wz);
+          tank.castShadow = true;
+          const coneRoof = new THREE.Mesh(new THREE.ConeGeometry(1.02, 0.68, 10), roofMat);
+          coneRoof.position.set(wx, topY + 3.2, wz);
+          coneRoof.castShadow = true;
+          bg.add(tank, coneRoof);
         }
       }
 
-      // Sidewalk trees in crisp planters
+      // Park & Plaza Benches
+      for (const bn of blk.benches || []) {
+        const bng = new THREE.Group();
+        bng.position.set(bn.ox, 0.31, bn.oz);
+        bng.rotation.y = bn.rot || 0;
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.1, 0.48), woodMat);
+        seat.position.y = 0.42;
+        seat.castShadow = true;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.38, 0.08), woodMat);
+        back.position.set(0, 0.66, -0.2);
+        back.castShadow = true;
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.44), metalDarkMat);
+        legL.position.set(-0.68, 0.21, 0);
+        const legR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.44), metalDarkMat);
+        legR.position.set(0.68, 0.21, 0);
+        bng.add(seat, back, legL, legR);
+        bg.add(bng);
+      }
+
+      // Modern Glass Bus Stop Shelter
+      if (blk.busStop) {
+        const bs = blk.busStop;
+        const bsg = new THREE.Group();
+        bsg.position.set(bs.ox, 0.24, bs.oz);
+        bsg.rotation.y = bs.rot || 0;
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.35), metalDarkMat);
+        roof.position.set(0, 2.35, 0);
+        roof.castShadow = true;
+        const glassBack = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.1, 0.08), glassShelterMat);
+        glassBack.position.set(0, 1.2, -0.52);
+        const pL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.35, 0.1), metalDarkMat);
+        pL.position.set(-1.55, 1.18, -0.52);
+        const pR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.35, 0.1), metalDarkMat);
+        pR.position.set(1.55, 1.18, -0.52);
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 0.42), woodMat);
+        bench.position.set(0, 0.46, -0.15);
+        bsg.add(roof, glassBack, pL, pR, bench);
+        bg.add(bsg);
+      }
+
+      // Red Street Fire Hydrants
+      for (const hy of blk.hydrants || []) {
+        const hBody = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.64, 6), hydrantMat);
+        hBody.position.set(hy.ox, 0.24 + 0.32, hy.oz);
+        hBody.castShadow = true;
+        const hCap = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6), hydrantMat);
+        hCap.position.set(hy.ox, 0.24 + 0.66, hy.oz);
+        bg.add(hBody, hCap);
+      }
+
+      // Sidewalk trees in crisp recessed tree grates/planters
       for (let ti = 0; ti < (blk.trees || []).length; ti++) {
         const tp = blk.trees[ti];
-        const planter = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.32, 1.3), hvacMat);
-        planter.position.set(tp.ox, 0.42, tp.oz);
-        planter.castShadow = true;
-        bg.add(planter);
+        if (!blk.isPlanter && !blk.isPlanterStrip && !blk.parkRect) {
+          const planter = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.18, 1.3), planterMat);
+          planter.position.set(tp.ox, 0.32, tp.oz);
+          planter.castShadow = true;
+          bg.add(planter);
+        }
         const tree = createTreeMesh(`fr_blk_${bi}_t_${ti}`);
-        tree.position.set(tp.ox, 0.44, tp.oz);
-        tree.scale.setScalar(0.92 + (ti % 2) * 0.14);
+        tree.position.set(tp.ox, blk.parkRect ? 0.3 : 0.34, tp.oz);
+        tree.scale.setScalar(0.92 + (ti % 2) * 0.16);
         bg.add(tree);
       }
 
@@ -2626,16 +3010,35 @@ export class GameScene {
 
     const allowBoth = Boolean(target.parallel || target.anyDirection);
     const decalMat = new THREE.MeshBasicMaterial({
-      map: allowBoth ? this.targetTex : this.targetGarageTex,
+      map: this.targetTex,
       color: 0x7dd3fc,
       transparent: true,
-      opacity: isFreeRoamBay ? 0.75 : 0.9,
+      opacity: isFreeRoamBay ? 0.78 : 0.92,
       depthWrite: false,
     });
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(target.width - 0.2, target.length - 0.2), decalMat);
+    // Render the circular P emblem at strict 1:1 aspect ratio so it is never stretched on long truck bays!
+    const emblemSize = Math.min(target.width - 0.3, target.length - 0.5, 2.75);
+    const decal = new THREE.Mesh(new THREE.PlaneGeometry(emblemSize, emblemSize), decalMat);
     decal.rotation.x = -Math.PI / 2;
-    decal.position.y = 0.01;
+    decal.position.set(0, 0.01, !allowBoth && target.length < 7 ? -0.45 : 0);
     g.add(decal);
+
+    let chevronMat = null;
+    if (!allowBoth) {
+      chevronMat = new THREE.MeshBasicMaterial({
+        map: this.targetChevronTex,
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: isFreeRoamBay ? 0.78 : 0.92,
+        depthWrite: false,
+      });
+      const chevW = Math.min(target.width - 0.45, 2.4);
+      const chevL = chevW * 0.5;
+      const chevMesh = new THREE.Mesh(new THREE.PlaneGeometry(chevW, chevL), chevronMat);
+      chevMesh.rotation.x = -Math.PI / 2;
+      chevMesh.position.set(0, 0.01, target.length * 0.5 - chevL * 0.75 - 0.35);
+      g.add(chevMesh);
+    }
 
     // Glowing raised corner border brackets
     const borderMat = new THREE.MeshBasicMaterial({
@@ -2677,7 +3080,7 @@ export class GameScene {
     }
 
     this.levelGroup.add(g);
-    return { id: target.id || 'target', group: g, fillMat, decalMat, borderMat, beacon, beaconMat };
+    return { id: target.id || 'target', group: g, fillMat, decalMat, chevronMat, borderMat, beacon, beaconMat };
   }
 
   spawnBumpFX(x, z, intensity = 0.6) {
@@ -2719,61 +3122,6 @@ export class GameScene {
       tm.mat.opacity = 0.32;
       tm.mesh.visible = true;
       tm.life = tm.maxLife;
-    }
-  }
-
-  _writeArcPair(pair, car, dir) {
-    const wheelbase = car.isTruck ? 3.75 : 2.62;
-    const stepDist = 0.2;
-    const numPts = 11;
-
-    const posL = pair.lineL.geometry.attributes.position;
-    const posR = pair.lineR.geometry.attributes.position;
-
-    let sx = car.x;
-    let sz = car.z;
-    let sh = car.heading;
-    const halfTrack = car.isTruck ? 1.06 : 0.88;
-    const endOffset = dir > 0 ? (car.isTruck ? 2.9 : 2.12) : (car.isTruck ? -2.9 : -2.12);
-
-    for (let i = 0; i < numPts; i++) {
-      const sinH = Math.sin(sh);
-      const cosH = Math.cos(sh);
-      const ex = sx + sinH * endOffset;
-      const ez = sz + cosH * endOffset;
-
-      posL.setXYZ(i, ex + cosH * halfTrack, 0.045, ez - sinH * halfTrack);
-      posR.setXYZ(i, ex - cosH * halfTrack, 0.045, ez + sinH * halfTrack);
-
-      const dYaw = ((dir * stepDist) / wheelbase) * Math.tan(car.steerAngle);
-      const midH = sh + dYaw * 0.5;
-      sx += Math.sin(midH) * dir * stepDist;
-      sz += Math.cos(midH) * dir * stepDist;
-      sh += dYaw;
-    }
-
-    posL.needsUpdate = true;
-    posR.needsUpdate = true;
-  }
-
-  _updateSteerGuide(car) {
-    const hasAngle = Math.abs(car.steerAngle) > 0.035;
-    const isStopped = Math.abs(car.speed) < 0.15;
-    const showFwd = hasAngle && (isStopped || car.speed >= -0.15);
-    const showRev = hasAngle && (isStopped || car.speed < -0.15);
-
-    this.guideFwd.lineL.visible = showFwd;
-    this.guideFwd.lineR.visible = showFwd;
-    this.guideRev.lineL.visible = showRev;
-    this.guideRev.lineR.visible = showRev;
-
-    if (showFwd) {
-      this.guideFwd.mat.opacity = isStopped ? 0.38 : 0.34;
-      this._writeArcPair(this.guideFwd, car, 1);
-    }
-    if (showRev) {
-      this.guideRev.mat.opacity = isStopped ? 0.28 : 0.38;
-      this._writeArcPair(this.guideRev, car, -1);
     }
   }
 
@@ -2864,15 +3212,9 @@ export class GameScene {
       this.playerTrailer.reverseMat.emissiveIntensity = revGlow;
     }
 
-    // Close-range steering guide (hidden on main menu showcase)
+    // Main menu showcase orbit
     if (showcaseOrbit) {
-      this.guideFwd.lineL.visible = false;
-      this.guideFwd.lineR.visible = false;
-      this.guideRev.lineL.visible = false;
-      this.guideRev.lineR.visible = false;
       this.targetCamYaw += dt * 0.14;
-    } else {
-      this._updateSteerGuide(car);
     }
 
     // Sync knockable cones
@@ -2905,6 +3247,7 @@ export class GameScene {
         bv.fillMat.color.setHex(hex);
         bv.borderMat.color.setHex(hex);
         bv.decalMat.color.setHex(hex);
+        if (bv.chevronMat) bv.chevronMat.color.setHex(hex);
         bv.fillMat.opacity = isActive && parkEval.allInside ? 0.34 : isDone ? 0.22 : 0.13 + pulse * 0.08;
       }
     } else if (this.targetVisuals) {
@@ -2923,6 +3266,7 @@ export class GameScene {
       tv.fillMat.color.setHex(hex);
       tv.borderMat.color.setHex(hex);
       tv.decalMat.color.setHex(hex);
+      if (tv.chevronMat) tv.chevronMat.color.setHex(hex);
       if (tv.beaconMat && tv.beacon) {
         tv.beaconMat.color.setHex(hex);
         tv.beaconMat.emissive.setHex(hex);
@@ -2979,6 +3323,20 @@ export class GameScene {
     const focusZ = this.isTruckMode ? car.z * 0.55 + car.trailerZ * 0.45 : car.z;
     this.camFocus.x += (focusX - this.camFocus.x) * focusSmooth;
     this.camFocus.z += (focusZ - this.camFocus.z) * focusSmooth;
+
+    // Keep sun shadow frustum centered near the player in Free Roam so the full 120m x 96m city stays crisp!
+    if (this.isFreeRoam && this._sunBasePos) {
+      const snapX = Math.round(this.camFocus.x * 0.5) * 2;
+      const snapZ = Math.round(this.camFocus.z * 0.5) * 2;
+      if (this.sunLight.target.position.x !== snapX || this.sunLight.target.position.z !== snapZ) {
+        this.sunLight.target.position.set(snapX, 0, snapZ);
+        this.sunLight.position.set(
+          snapX + this._sunBasePos.x,
+          this._sunBasePos.y,
+          snapZ + this._sunBasePos.z
+        );
+      }
+    }
 
     // Spherical coordinates around car center
     const horizDist = Math.sin(this.camPitch) * this.camDist;

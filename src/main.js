@@ -170,11 +170,11 @@ class ParkItGame {
     this.touchPedals = { fwd: false, rev: false, brake: false };
 
     // Interactive steering wheel state
-    // Keep drag full-lock range at 210 deg so touch/mouse control feel is UNCHANGED,
-    // while mapping visual wheel spin & degree readout to realistic 900° (Car) / 1080° (Truck) lock-to-lock!
+    // Keep drag full-lock range at 210 deg so touch/mouse control feel stays responsive,
+    // while capping visual wheel spin & degree readout at max ±360°!
     this.WHEEL_DRAG_DEG = 210;
-    this.WHEEL_CAR_DISPLAY_DEG = 450;
-    this.WHEEL_TRUCK_DISPLAY_DEG = 540;
+    this.WHEEL_CAR_DISPLAY_DEG = 360;
+    this.WHEEL_TRUCK_DISPLAY_DEG = 360;
     this.wheelDragging = false;
     this.wheelPointerId = null;
     this.wheelLastAngle = 0;
@@ -193,6 +193,7 @@ class ParkItGame {
     this.freeRoamCompletedBays = new Set();
     this.freeRoamActiveBayId = null;
     this.freeRoamJustParkedBayId = null;
+    this._hudCache = {};
 
     // Cache DOM elements
     this.dom = {
@@ -583,6 +584,7 @@ class ParkItGame {
     this.freeRoamCompletedBays = new Set();
     this.freeRoamActiveBayId = null;
     this.freeRoamJustParkedBayId = null;
+    this._hudCache = {};
 
     // Load saved personal-best ghost replay for this stage/daily (skipped in Free Roam)
     const stageKey = this._currentStageKey();
@@ -661,20 +663,45 @@ class ParkItGame {
   }
 
   _updateMetricHUD() {
+    const cache = this._hudCache || (this._hudCache = {});
     // Live clock displays raw driving time; bump penalties are shown separately and added at finish!
-    this.dom.timerVal.textContent = formatTime(this.elapsed);
-    this.dom.bumpsVal.textContent = String(this.bumps);
+    const timeStr = formatTime(this.elapsed);
+    if (cache.timeStr !== timeStr) {
+      cache.timeStr = timeStr;
+      this.dom.timerVal.textContent = timeStr;
+    }
+    const bumpsStr = String(this.bumps);
+    if (cache.bumpsStr !== bumpsStr) {
+      cache.bumpsStr = bumpsStr;
+      this.dom.bumpsVal.textContent = bumpsStr;
+    }
     if (this.isFreeRoamSession) {
       const totalSpots = this.level?.freeRoamBays?.length || 0;
-      this.dom.targetTimeVal.textContent = `${this.freeRoamCompletedBays.size} / ${totalSpots}`;
-      if (this.dom.hudPenaltyPill) this.dom.hudPenaltyPill.classList.add('hidden');
+      const frStr = `${this.freeRoamCompletedBays.size} / ${totalSpots}`;
+      if (cache.frStr !== frStr) {
+        cache.frStr = frStr;
+        this.dom.targetTimeVal.textContent = frStr;
+      }
+      if (this.dom.hudPenaltyPill && cache.penShown !== false) {
+        cache.penShown = false;
+        this.dom.hudPenaltyPill.classList.add('hidden');
+      }
       return;
     }
     if (this.dom.hudPenaltyPill) {
-      if (this.penaltySec > 0) {
-        this.dom.hudPenaltyPill.textContent = `+${this.penaltySec}s`;
-        this.dom.hudPenaltyPill.classList.remove('hidden');
-      } else {
+      const showPen = this.penaltySec > 0;
+      if (showPen) {
+        const penTxt = `+${this.penaltySec}s`;
+        if (cache.penTxt !== penTxt) {
+          cache.penTxt = penTxt;
+          this.dom.hudPenaltyPill.textContent = penTxt;
+        }
+        if (cache.penShown !== true) {
+          cache.penShown = true;
+          this.dom.hudPenaltyPill.classList.remove('hidden');
+        }
+      } else if (cache.penShown !== false) {
+        cache.penShown = false;
         this.dom.hudPenaltyPill.classList.add('hidden');
       }
     }
@@ -746,8 +773,60 @@ class ParkItGame {
     }
   }
 
+  _syncShopCardsState() {
+    if (!this.dom.shopGrid) return;
+    const cat = this.shopTab;
+    const items = SHOP_CATALOG[cat] || [];
+    const owned = this.economy.owned[cat] || [];
+    const equippedId = this.economy.equipped[cat];
+    this.dom.shopCoinsVal.textContent = `${this.economy.coins} COINS`;
+
+    this.dom.shopGrid.querySelectorAll('.shop-item').forEach((card) => {
+      const id = card.dataset.itemId;
+      const item = items.find((it) => it.id === id);
+      if (!item) return;
+      const isOwned = owned.includes(id);
+      const isEquipped = equippedId === id;
+      const canAfford = this.economy.coins >= item.price;
+
+      card.classList.toggle('equipped', isEquipped);
+      card.classList.toggle('previewing', this.shopPreviewItemId === id);
+
+      const badge = card.querySelector('.shop-icon-badge');
+      if (badge) {
+        badge.classList.toggle('hidden', !isEquipped);
+      }
+
+      const btn = card.querySelector('button');
+      if (btn) {
+        if (isEquipped) {
+          btn.className = 'shop-action-btn is-equipped';
+          btn.textContent = 'Equipped';
+          btn.disabled = true;
+        } else if (isOwned || DEV_FREE_SKINS) {
+          btn.className = 'shop-action-btn equip';
+          btn.textContent = isOwned ? 'Equip' : 'Equip';
+          btn.disabled = false;
+        } else {
+          btn.className = `shop-action-btn ${canAfford ? 'buy' : 'buy locked'}`;
+          btn.textContent = `${item.price}`;
+          btn.disabled = false;
+        }
+      }
+    });
+
+    if (this.dom.shopPreviewBadge && this.shopPreviewItemId) {
+      const isEq = equippedId === this.shopPreviewItemId;
+      this.dom.shopPreviewBadge.textContent = isEq ? 'EQUIPPED' : '3D PREVIEW';
+      this.dom.shopPreviewBadge.classList.toggle('preview-only', !isEq);
+    }
+  }
+
   _openShopModal(tab = this.shopTab, focusItemId = null) {
-    this._hideAllModals();
+    const alreadyOpen = !this.dom.shopModal.classList.contains('hidden');
+    if (!alreadyOpen) {
+      this._hideAllModals();
+    }
     this.shopTab = SHOP_CATALOG[tab] ? tab : 'car';
     this.dom.shopTabCar.classList.toggle('active', this.shopTab === 'car');
     this.dom.shopTabTruck.classList.toggle('active', this.shopTab === 'truck');
@@ -762,7 +841,12 @@ class ParkItGame {
       items.find((it) => it.id === equippedId) ||
       items[0];
 
+    if (!this.shopPreview && this.dom.shopPreviewCanvas) {
+      this.shopPreview = new ShopPreviewStage(this.dom.shopPreviewCanvas);
+    }
+
     this.dom.shopGrid.innerHTML = '';
+    const frag = document.createDocumentFragment();
     for (const item of items) {
       const isOwned = owned.includes(item.id);
       const isEquipped = equippedId === item.id;
@@ -771,7 +855,7 @@ class ParkItGame {
       const card = document.createElement('div');
       card.className = `shop-item${isEquipped ? ' equipped' : ''}${initialPreviewItem?.id === item.id ? ' previewing' : ''}`;
       card.dataset.itemId = item.id;
-      const swatchBg = `linear-gradient(135deg, ${item.swatch[0]} 55%, ${item.swatch[1]} 55%)`;
+      card.title = `${item.name} — ${item.desc}`;
 
       let btnClass = 'shop-action-btn ';
       let btnText = '';
@@ -780,24 +864,33 @@ class ParkItGame {
         btnText = 'Equipped';
       } else if (isOwned || DEV_FREE_SKINS) {
         btnClass += 'equip';
-        btnText = isOwned ? 'Equip' : 'Equip (Free)';
+        btnText = 'Equip';
       } else {
         btnClass += canAfford ? 'buy' : 'buy locked';
-        btnText = `Buy · ${item.price}`;
+        btnText = `${item.price}`;
       }
 
       card.innerHTML = `
-        <div class="shop-item-top">
-          <div class="shop-swatch" style="background:${swatchBg}"></div>
-          <div>
-            <div class="shop-item-name">${item.name}</div>
-            <div class="shop-item-desc">${item.desc}</div>
-          </div>
+        <div class="shop-icon-box">
+          <span class="shop-icon-badge${isEquipped ? '' : ' hidden'}">ON</span>
+          <img class="shop-thumb-img" alt="${item.name}" draggable="false" />
         </div>
+        <div class="shop-item-name">${item.name}</div>
         <button class="${btnClass}" type="button" ${isEquipped ? 'disabled' : ''}>${btnText}</button>
       `;
 
-      // Clicking or hovering a card previews that exact 3D model live on the turntable!
+      const thumbImg = card.querySelector('.shop-thumb-img');
+      if (this.shopPreview && thumbImg) {
+        const catForThumb = this.shopTab;
+        this.shopPreview.requestThumbnail(catForThumb, item, (url) => {
+          if (thumbImg.isConnected || card.parentNode) {
+            thumbImg.src = url;
+            thumbImg.classList.add('loaded');
+          }
+        });
+      }
+
+      // Clicking or hovering an icon tile previews that cached 3D model live on the turntable
       card.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         this._previewShopItem(this.shopTab, item);
@@ -820,7 +913,8 @@ class ParkItGame {
         this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
         this.sound.playTurnTick(res.action === 'purchased' ? 6 : 3);
         this._updateMenuUI();
-        this._openShopModal(cat, item.id);
+        this._previewShopItem(cat, item);
+        this._syncShopCardsState();
         this._showToast(
           res.action === 'purchased'
             ? `Unlocked ${res.skin.name}`
@@ -832,15 +926,14 @@ class ParkItGame {
           if (srv?.synced && srv.economy) {
             applyServerEconomy(this.economy, srv.economy);
             this._updateMenuUI();
-            if (this.dom.shopCoinsVal) {
-              this.dom.shopCoinsVal.textContent = `${this.economy.coins} COINS`;
-            }
+            this._syncShopCardsState();
           }
         });
       });
 
-      this.dom.shopGrid.appendChild(card);
+      frag.appendChild(card);
     }
+    this.dom.shopGrid.appendChild(frag);
 
     this.dom.shopModal.classList.remove('hidden');
     if (initialPreviewItem) {
@@ -1726,66 +1819,90 @@ class ParkItGame {
   }
 
   _updateTelemetryHUD() {
+    const cache = this._hudCache || (this._hudCache = {});
     const spec = getVehicleSpec(this.car.isTruck);
     const ratio = this.car.steerAngle / spec.maxSteer;
-    // Realistic multi-turn steering wheel angle (±450° = 900° car lock, ±540° = 1080° truck lock)
-    // without changing control input sensitivity or vehicle turning physics!
+    // Cap steering wheel visual spin & degree readout at ±360°
     const maxWheelDeg = this.car.isTruck ? this.WHEEL_TRUCK_DISPLAY_DEG : this.WHEEL_CAR_DISPLAY_DEG;
     const wheelDeg = -ratio * maxWheelDeg;
-    const rotTransform = `rotate(${wheelDeg.toFixed(1)}deg)`;
-    this.dom.wheelSvg.style.transform = rotTransform;
-    if (this.dom.miniWheelSvg) {
-      this.dom.miniWheelSvg.style.transform = rotTransform;
-    }
+    const wheelDegFixed = wheelDeg.toFixed(1);
 
-    const arcSpanDeg = -ratio * 160;
-    if (Math.abs(arcSpanDeg) < 1.5) {
-      this.dom.steerArcPath.setAttribute('d', '');
-      if (this.dom.miniSteerArc) this.dom.miniSteerArc.setAttribute('d', '');
-    } else {
-      const makeArc = (cx, cy, r) => {
-        const startRad = -Math.PI / 2;
-        const endRad = startRad + (arcSpanDeg * Math.PI) / 180;
-        const x1 = cx + r * Math.cos(startRad);
-        const y1 = cy + r * Math.sin(startRad);
-        const x2 = cx + r * Math.cos(endRad);
-        const y2 = cy + r * Math.sin(endRad);
-        const sweep = arcSpanDeg > 0 ? 1 : 0;
-        const largeArc = Math.abs(arcSpanDeg) > 180 ? 1 : 0;
-        return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${largeArc} ${sweep} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      };
-      this.dom.steerArcPath.setAttribute('d', makeArc(66, 66, 60));
-      if (this.dom.miniSteerArc) {
-        this.dom.miniSteerArc.setAttribute('d', makeArc(27, 27, 24));
+    if (cache.wheelDegFixed !== wheelDegFixed) {
+      cache.wheelDegFixed = wheelDegFixed;
+      const rotTransform = `rotate(${wheelDegFixed}deg)`;
+      this.dom.wheelSvg.style.transform = rotTransform;
+      if (this.dom.miniWheelSvg) {
+        this.dom.miniWheelSvg.style.transform = rotTransform;
       }
-    }
 
-    const wheelReadoutDeg = Math.round(Math.abs(wheelDeg));
-    this.dom.steerAngleVal.textContent = `${wheelReadoutDeg}°`;
-    if (wheelReadoutDeg < 8) {
-      this.dom.steerDirTag.textContent = 'STRAIGHT';
-      this.dom.steerDirTag.className = 'steer-dir-tag';
-      this.dom.btnCenterWheel.classList.add('is-centered');
-      if (this.dom.arrowsAngleVal) this.dom.arrowsAngleVal.textContent = '0°';
-    } else {
-      const dirTxt = this.car.steerAngle > 0 ? 'LEFT' : 'RIGHT';
-      this.dom.steerDirTag.textContent = dirTxt;
-      this.dom.steerDirTag.className = 'steer-dir-tag angled';
-      this.dom.btnCenterWheel.classList.remove('is-centered');
-      if (this.dom.arrowsAngleVal) {
-        this.dom.arrowsAngleVal.textContent = `${wheelReadoutDeg}° ${dirTxt[0]}`;
+      const arcSpanDeg = -ratio * 160;
+      if (Math.abs(arcSpanDeg) < 1.5) {
+        if (cache.arcEmpty !== true) {
+          cache.arcEmpty = true;
+          this.dom.steerArcPath.setAttribute('d', '');
+          if (this.dom.miniSteerArc) this.dom.miniSteerArc.setAttribute('d', '');
+        }
+      } else {
+        cache.arcEmpty = false;
+        const makeArc = (cx, cy, r) => {
+          const startRad = -Math.PI / 2;
+          const endRad = startRad + (arcSpanDeg * Math.PI) / 180;
+          const x1 = cx + r * Math.cos(startRad);
+          const y1 = cy + r * Math.sin(startRad);
+          const x2 = cx + r * Math.cos(endRad);
+          const y2 = cy + r * Math.sin(endRad);
+          const sweep = arcSpanDeg > 0 ? 1 : 0;
+          const largeArc = Math.abs(arcSpanDeg) > 180 ? 1 : 0;
+          return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${largeArc} ${sweep} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        };
+        this.dom.steerArcPath.setAttribute('d', makeArc(66, 66, 60));
+        if (this.dom.miniSteerArc) {
+          this.dom.miniSteerArc.setAttribute('d', makeArc(27, 27, 24));
+        }
+      }
+
+      const wheelReadoutDeg = Math.round(Math.abs(wheelDeg));
+      const angleTxt = `${wheelReadoutDeg}°`;
+      if (cache.angleTxt !== angleTxt) {
+        cache.angleTxt = angleTxt;
+        this.dom.steerAngleVal.textContent = angleTxt;
+      }
+      const dirState = wheelReadoutDeg < 8 ? 'S' : this.car.steerAngle > 0 ? 'L' : 'R';
+      if (cache.dirState !== dirState || (dirState !== 'S' && cache.arrowsDeg !== wheelReadoutDeg)) {
+        cache.dirState = dirState;
+        cache.arrowsDeg = wheelReadoutDeg;
+        if (dirState === 'S') {
+          this.dom.steerDirTag.textContent = 'STRAIGHT';
+          this.dom.steerDirTag.className = 'steer-dir-tag';
+          this.dom.btnCenterWheel.classList.add('is-centered');
+          if (this.dom.arrowsAngleVal) this.dom.arrowsAngleVal.textContent = '0°';
+        } else {
+          const dirTxt = dirState === 'L' ? 'LEFT' : 'RIGHT';
+          this.dom.steerDirTag.textContent = dirTxt;
+          this.dom.steerDirTag.className = 'steer-dir-tag angled';
+          this.dom.btnCenterWheel.classList.remove('is-centered');
+          if (this.dom.arrowsAngleVal) {
+            this.dom.arrowsAngleVal.textContent = `${wheelReadoutDeg}° ${dirTxt[0]}`;
+          }
+        }
       }
     }
 
     const kmh = Math.round(Math.abs(this.car.speed) * 3.6);
-    this.dom.speedVal.textContent = String(kmh);
+    if (cache.kmh !== kmh) {
+      cache.kmh = kmh;
+      this.dom.speedVal.textContent = String(kmh);
+    }
 
     const isStopped = Math.abs(this.car.speed) < 0.08;
     const isRev = this.car.isReversing;
-
-    this.dom.gearP.className = `gear-tag${this.completed || isStopped ? ' active park' : ''}`;
-    this.dom.gearR.className = `gear-tag${!this.completed && !isStopped && isRev ? ' active rev' : ''}`;
-    this.dom.gearD.className = `gear-tag${!this.completed && !isStopped && !isRev ? ' active' : ''}`;
+    const gearState = this.completed || isStopped ? 'P' : isRev ? 'R' : 'D';
+    if (cache.gearState !== gearState) {
+      cache.gearState = gearState;
+      this.dom.gearP.className = `gear-tag${gearState === 'P' ? ' active park' : ''}`;
+      this.dom.gearR.className = `gear-tag${gearState === 'R' ? ' active rev' : ''}`;
+      this.dom.gearD.className = `gear-tag${gearState === 'D' ? ' active' : ''}`;
+    }
   }
 
   _updateOffscreenIndicator() {
@@ -1842,6 +1959,12 @@ class ParkItGame {
   }
 
   _stepFrame(dt) {
+    // Pause background 3D scene rendering, physics, and HUD DOM writes while any modal is open
+    // so the GPU never fights dual WebGL renderers or stutters during UI interaction!
+    if (this._isModalOpen()) {
+      return;
+    }
+
     this.simTime += dt;
 
     if (this.inMenu) {

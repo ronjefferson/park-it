@@ -17,18 +17,29 @@ export class ShopPreviewStage {
     this.lastX = 0;
     this.lastFrame = 0;
     this.activeMesh = null;
+    this.activeKey = null;
+    this.meshCache = new Map();
+    this.thumbCache = new Map();
+    this._thumbQueue = [];
+    this._thumbQueuedKeys = new Set();
+    this._thumbScheduled = false;
+    this._thumbStudio = null;
+    this._lastW = 0;
+    this._lastH = 0;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x131b2b);
 
     const w = Math.max(260, container.clientWidth || 540);
     const h = Math.max(160, container.clientHeight || 200);
+    this._lastW = w;
+    this._lastH = h;
     this.camera = new THREE.PerspectiveCamera(36, w / h, 0.2, 80);
     this.camera.position.set(0, 2.35, 6.2);
     this.camera.lookAt(0, 0.72, 0);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -53,8 +64,8 @@ export class ShopPreviewStage {
     const key = new THREE.DirectionalLight(0xfff5e4, 2.1);
     key.position.set(6, 10, 7);
     key.castShadow = true;
-    key.shadow.mapSize.width = 1024;
-    key.shadow.mapSize.height = 1024;
+    key.shadow.mapSize.width = 512;
+    key.shadow.mapSize.height = 512;
     key.shadow.camera.near = 1;
     key.shadow.camera.far = 28;
     key.shadow.camera.left = -6.2;
@@ -146,15 +157,24 @@ export class ShopPreviewStage {
   }
 
   showItem(category, item) {
-    if (this.activeMesh) {
-      this.modelSlot.remove(this.activeMesh);
-      this._disposeObjectTree(this.activeMesh);
-      this.activeMesh = null;
+    const key = `${category}:${item.id}`;
+    if (this.activeKey === key && this.activeMesh) {
+      return;
     }
 
-    const mesh = buildShopPreviewMesh(category, item, this.textures);
+    if (this.activeMesh) {
+      this.activeMesh.visible = false;
+    }
+
+    let mesh = this.meshCache.get(key);
+    if (!mesh) {
+      mesh = buildShopPreviewMesh(category, item, this.textures);
+      this.meshCache.set(key, mesh);
+      this.modelSlot.add(mesh);
+    }
+    mesh.visible = true;
     this.activeMesh = mesh;
-    this.modelSlot.add(mesh);
+    this.activeKey = key;
 
     // Frame camera ideally for Cars, Truck Cabs, and Long Trailers!
     if (category === 'trailer') {
@@ -176,14 +196,19 @@ export class ShopPreviewStage {
     this.targetYaw = 0.68;
     this.turntable.rotation.y = this.yaw;
 
-    this.resize();
-    this.renderer.render(this.scene, this.camera);
+    if (!this.running) {
+      this.resize();
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   resize() {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     if (!w || !h) return;
+    if (w === this._lastW && h === this._lastH) return;
+    this._lastW = w;
+    this._lastH = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -210,6 +235,128 @@ export class ShopPreviewStage {
       this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  _ensureThumbStudio() {
+    if (this._thumbStudio) return this._thumbStudio;
+    const w = 240;
+    const h = 140;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.2, 80);
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+
+    const hemi = new THREE.HemisphereLight(0xf4f9ff, 0x263147, 1.1);
+    scene.add(hemi);
+    const key = new THREE.DirectionalLight(0xfff6e8, 2.2);
+    key.position.set(6, 10, 8);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x60a5fa, 0.95);
+    rim.position.set(-7, 5, -6);
+    scene.add(rim);
+
+    const slot = new THREE.Group();
+    slot.rotation.y = 0.72;
+    scene.add(slot);
+
+    const textures = createShopSharedTextures();
+    const sharedTextures = new Set([
+      textures.glassTex,
+      textures.frontFasciaTex,
+      textures.rearFasciaTex,
+      textures.hazardTex,
+      getContactShadowTex(),
+    ]);
+
+    this._thumbStudio = { scene, camera, renderer, slot, textures, sharedTextures };
+    return this._thumbStudio;
+  }
+
+  _disposeThumbTree(root, sharedTextures) {
+    if (!root) return;
+    const geos = new Set();
+    const mats = new Set();
+    root.traverse((obj) => {
+      if (obj.geometry) geos.add(obj.geometry);
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else mats.add(obj.material);
+      }
+    });
+    for (const g of geos) g.dispose();
+    for (const m of mats) {
+      if (m.map && !sharedTextures.has(m.map)) m.map.dispose();
+      m.dispose();
+    }
+  }
+
+  _captureThumbnailNow(category, item) {
+    const key = `${category}:${item.id}`;
+    if (this.thumbCache.has(key)) return this.thumbCache.get(key);
+
+    const st = this._ensureThumbStudio();
+    const mesh = buildShopPreviewMesh(category, item, st.textures);
+    st.slot.add(mesh);
+
+    if (category === 'trailer') {
+      st.camera.position.set(0, 3.1, 10.2);
+      st.camera.lookAt(0, 1.38, 0);
+    } else if (category === 'truck') {
+      st.camera.position.set(0, 2.55, 7.5);
+      st.camera.lookAt(0, 1.22, 0);
+    } else {
+      st.camera.position.set(0, 1.75, 4.95);
+      st.camera.lookAt(0, 0.58, 0);
+    }
+
+    st.renderer.render(st.scene, st.camera);
+    const dataUrl = st.renderer.domElement.toDataURL('image/png');
+
+    st.slot.remove(mesh);
+    this._disposeThumbTree(mesh, st.sharedTextures);
+
+    this.thumbCache.set(key, dataUrl);
+    return dataUrl;
+  }
+
+  /**
+   * Request a crisp 3D-rendered PNG thumbnail of the actual vehicle/trailer model.
+   * Cached thumbnails return immediately; uncached ones capture 1-per-frame to keep UI stutter-free!
+   */
+  requestThumbnail(category, item, onReady) {
+    const key = `${category}:${item.id}`;
+    const cached = this.thumbCache.get(key);
+    if (cached) {
+      onReady(cached);
+      return;
+    }
+    this._thumbQueue.push({ key, category, item, onReady });
+    if (!this._thumbScheduled) {
+      this._thumbScheduled = true;
+      const pump = () => {
+        if (this._thumbQueue.length === 0) {
+          this._thumbScheduled = false;
+          return;
+        }
+        const job = this._thumbQueue.shift();
+        const url = this._captureThumbnailNow(job.category, job.item);
+        job.onReady(url);
+        if (this._thumbQueue.length > 0) {
+          requestAnimationFrame(pump);
+        } else {
+          this._thumbScheduled = false;
+        }
+      };
+      requestAnimationFrame(pump);
+    }
   }
 
   stop() {

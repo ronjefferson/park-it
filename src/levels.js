@@ -705,166 +705,417 @@ export const TRUCK_LEVELS = [
 ];
 
 // =========================================================================
-// DOWNTOWN CITY FREE ROAM MAP (Open Multi-Block City Playground for Car & Truck)
+// DOWNTOWN CITY FREE ROAM MAP (Logical Real-World Urban District)
+// Unified 54m x 42m city grid (120m x 96m drivable district):
+//   - Main St (x=0, 14m) & Market St (z=0, 12m) central crossroads
+//   - West/East St (x=±54, 12m) & North/South Ave (z=±42, 12m) perimeter avenues
+//   - 4 large, logical 41m x 30m city blocks:
+//       NW: Old Town Shops & Corner Café (curbside parallel parking)
+//       NE: Central Civic Park & Glass Library (continuous sidewalk park)
+//       SW: Midtown Shops wrapping an enclosed Municipal Parking Lot (mid-block driveways)
+//       SE: Commerce Plaza Tower & enclosed Rear Freight Service Yard (East St truck gate)
+//   - Strict Right-Hand Traffic (RHT) across every lane, stop bar, arrow, and parked car!
 // =========================================================================
 export function createFreeRoamLevel(modeId = 'car') {
   const isTruck = modeId === 'truck';
 
-  // 4 realistic interior city blocks framing a 20m-wide Main St (x=0),
-  // 16m-wide Market Ave (z=0), and 16m-wide outer loop avenues!
+  const cityGrid = {
+    mainW: 14,
+    streetW: 12,
+    pitchX: 54,
+    pitchZ: 42,
+    innerBlockW: 41,
+    outerBlockW: 42,
+    blockD: 30,
+  };
+
   const cityBlocks = [
+    // --- NW BLOCK: Old Town Retail & Corner Café (x: -48..-7, z: -36..-6, 41m x 30m) ---
     {
-      x: -19,
-      z: -15,
-      width: 18,
-      length: 14,
-      style: 'tower_cafe',
+      id: 'nw_oldtown',
+      x: -27.5,
+      z: -21,
+      width: 41,
+      length: 30,
+      style: 'oldtown_cafe',
       buildings: [
-        { ox: -3.6, oz: -1.4, w: 8.6, d: 8.4, h: 11.5, color: 0xe2e8f0, awning: 0xef4444 },
-        { ox:  4.2, oz:  1.4, w: 6.4, d: 6.8, h:  5.4, color: 0xfde68a, awning: 0x0ea5e9 },
+        { ox: -12.6, oz: -6.4, w: 11.4, d: 11.6, h: 13.0, color: 0xe8d5c4, awning: 0xdc2626, setback: true, waterTower: true },
+        { ox:  -0.4, oz: -7.0, w: 10.8, d: 10.4, h:  9.8, color: 0xf3e8d2, awning: 0x059669 },
+        { ox:  11.8, oz: -6.6, w: 11.6, d: 11.2, h: 11.4, color: 0xe2e8f0, awning: 0x2563eb, setback: true },
+        { ox: -12.8, oz:  6.8, w: 11.0, d: 10.4, h:  7.8, color: 0xfed7aa, awning: 0xd97706 },
+        { ox:  -1.0, oz:  7.2, w: 10.2, d:  9.6, h:  6.4, color: 0xdbeafe, awning: 0x7c3aed },
+        { ox:   8.8, oz:  6.8, w:  7.6, d:  8.4, h:  5.4, color: 0xfde68a, awning: 0x0ea5e9 },
       ],
+      cafePatio: { ox: 15.8, oz: 8.6, w: 4.8, d: 6.2 },
       trees: [
-        { ox:  5.8, oz: -4.2 },
-        { ox: -6.2, oz:  4.5 },
+        { ox: -18.8, oz: -13.2 },
+        { ox:  -6.4, oz: -13.2 },
+        { ox:   6.0, oz: -13.2 },
+        { ox:  18.6, oz: -13.2 },
+        { ox: -18.8, oz:  13.2 },
+        { ox:  -6.4, oz:  13.2 },
+        { ox:   4.6, oz:  13.2 },
+        { ox:  18.6, oz:   0.2 },
       ],
+      hydrants: [
+        { ox:  19.2, oz: -4.2 },
+        { ox: -19.2, oz:  0.8 },
+      ],
+      busStop: { ox: -19.0, oz: -4.6, rot: -Math.PI / 2 },
     },
+
+    // --- NE BLOCK: Central Civic Park & Glass Library (x: +7..+48, z: -36..-6, 41m x 30m) ---
     {
-      x: 19,
-      z: -15,
-      width: 18,
-      length: 14,
+      id: 'ne_civic_park',
+      x: 27.5,
+      z: -21,
+      width: 41,
+      length: 30,
       style: 'civic_park',
       isPark: true,
+      parkRect: { ox: -6.0, oz: 0.0, w: 23.6, d: 24.4, hasFountain: true },
       buildings: [
-        { ox:  3.8, oz: -1.6, w: 7.4, d: 7.6, h: 7.2, color: 0xdbeafe, awning: 0x10b981 },
+        { ox: 12.6, oz: 0.0, w: 10.8, d: 21.6, h: 9.4, color: 0xdbeafe, awning: 0x10b981, modern: true, setback: true },
       ],
       trees: [
-        { ox: -5.2, oz: -3.6 },
-        { ox: -5.5, oz:  3.2 },
-        { ox: -1.4, oz:  0.4 },
-        { ox:  5.6, oz:  4.4 },
+        { ox: -15.2, oz: -9.8 },
+        { ox: -15.2, oz:  9.8 },
+        { ox: -10.8, oz: -6.8 },
+        { ox: -10.8, oz:  6.8 },
+        { ox:  -1.2, oz: -6.8 },
+        { ox:  -1.2, oz:  6.8 },
+        { ox:   3.4, oz: -9.8 },
+        { ox:   3.4, oz:  9.8 },
+        { ox:  18.8, oz: -12.8 },
+        { ox:  18.8, oz:  12.8 },
+      ],
+      benches: [
+        { ox:  -6.0, oz: -4.8, rot: 0 },
+        { ox:  -6.0, oz:  4.8, rot: Math.PI },
+        { ox: -10.8, oz:  0.0, rot: Math.PI / 2 },
+        { ox:  -1.2, oz:  0.0, rot: -Math.PI / 2 },
+      ],
+      hydrants: [
+        { ox: -19.0, oz:  12.6 },
+        { ox:   6.4, oz: -13.6 },
       ],
     },
+
+    // --- SW BLOCK: Midtown Shops enclosing a real Municipal Surface Parking Lot ---
+    // (Outer footprint x: -48..-7, z: +6..+36; mid-block driveways off Market St & Main St!)
+    // West retail row (x: -48..-36, z: +6..+36)
     {
-      x: -19,
-      z: 15,
-      width: 18,
-      length: 14,
+      id: 'sw_west_shops',
+      x: -42,
+      z: 21,
+      width: 12,
+      length: 30,
       style: 'midtown_shops',
       buildings: [
-        { ox: -3.8, oz:  0.6, w: 7.6, d: 9.2, h: 6.8, color: 0xfed7aa, awning: 0xf59e0b },
-        { ox:  3.8, oz: -1.0, w: 6.8, d: 7.4, h: 9.4, color: 0xcbd5e1, awning: 0x8b5cf6 },
+        { ox: -0.2, oz: -6.6, w: 7.8, d: 11.8, h: 8.6, color: 0xfed7aa, awning: 0xea580c, setback: true },
+        { ox: -0.2, oz:  7.0, w: 7.8, d: 11.4, h: 6.6, color: 0xd4dce6, awning: 0x7c3aed },
       ],
       trees: [
-        { ox:  5.8, oz:  4.6 },
-        { ox: -5.6, oz: -4.8 },
+        { ox: -4.5, oz: -13.2 },
+        { ox: -4.5, oz:   0.4 },
+        { ox: -4.5, oz:  13.2 },
+      ],
+      hydrants: [
+        { ox: -4.8, oz: -5.4 },
       ],
     },
+    // South boutique row (x: -36..-7, z: +25.5..+36) — low-rise for clear camera sightlines
     {
-      x: 19,
-      z: 15,
-      width: 18,
-      length: 14,
+      id: 'sw_south_shops',
+      x: -21.5,
+      z: 30.75,
+      width: 29,
+      length: 10.5,
+      style: 'midtown_shops',
+      buildings: [
+        { ox: -8.6, oz: 0.4, w: 8.2, d: 6.4, h: 5.6, color: 0xf8f3e6, awning: 0xf59e0b },
+        { ox:  0.2, oz: 0.4, w: 7.8, d: 6.4, h: 6.4, color: 0xdbeafe, awning: 0x0284c7 },
+        { ox:  8.8, oz: 0.4, w: 7.8, d: 6.4, h: 5.8, color: 0xe8d5c4, awning: 0x059669 },
+      ],
+      trees: [
+        { ox: -13.0, oz: 3.8 },
+        { ox:  13.0, oz: 3.8 },
+      ],
+      busStop: { ox: 0.0, oz: 4.1, rot: 0 },
+    },
+    // Market St north sidewalk border west of lot driveway (x: -36..-26.5, z: +6..+9)
+    {
+      id: 'sw_north_w',
+      x: -31.25,
+      z: 7.5,
+      width: 9.5,
+      length: 3.0,
+      style: 'sidewalk_border',
+      isPlanterStrip: true,
+      trees: [
+        { ox: -2.6, oz: 0.0 },
+        { ox:  2.4, oz: 0.0 },
+      ],
+    },
+    // Market St north sidewalk border east of lot driveway + corner plaza (x: -18.5..-7, z: +6..+9)
+    {
+      id: 'sw_north_e',
+      x: -12.75,
+      z: 7.5,
+      width: 11.5,
+      length: 3.0,
+      style: 'sidewalk_border',
+      isPlanterStrip: true,
+      trees: [
+        { ox: -3.2, oz: 0.0 },
+        { ox:  2.0, oz: 0.0 },
+      ],
+    },
+    // Main St east sidewalk border north of lot driveway + parking pay kiosk (x: -10..-7, z: +9..+13.5)
+    {
+      id: 'sw_east_n',
+      x: -8.5,
+      z: 11.25,
+      width: 3.0,
+      length: 4.5,
+      style: 'sidewalk_border',
+      parkingBooth: { ox: -0.2, oz: 0.6 },
+    },
+    // Main St east sidewalk border south of lot driveway (x: -10..-7, z: +21.5..+25.5)
+    {
+      id: 'sw_east_s',
+      x: -8.5,
+      z: 23.5,
+      width: 3.0,
+      length: 4.0,
+      style: 'sidewalk_border',
+      trees: [{ ox: 0.0, oz: 0.0 }],
+    },
+
+    // --- SE BLOCK: Commerce Plaza Tower & Enclosed Rear Commercial Service Yard ---
+    // (Outer footprint x: +7..+48, z: +6..+36; 12m commercial service gate off East St!)
+    // West commercial tower & plaza half (x: +7..+26, z: +6..+36)
+    {
+      id: 'se_commerce_tower',
+      x: 16.5,
+      z: 21,
+      width: 19,
+      length: 30,
       style: 'plaza_hub',
       buildings: [
-        { ox: -2.4, oz:  0.0, w: 10.2, d: 9.6, h: 13.0, color: 0xf1f5f9, awning: 0x2563eb },
+        { ox:  1.4, oz: -4.2, w: 11.8, d: 13.4, h: 12.6, color: 0xf1f5f9, awning: 0x2563eb, modern: true, setback: true },
+        { ox: -0.8, oz:  8.4, w: 12.6, d:  8.6, h:  6.4, color: 0xe2e8f0, awning: 0x0f766e, modern: true },
       ],
+      loadingDock: { ox: 9.1, oz: 0.0, length: 18.0, doors: 3 },
       trees: [
-        { ox:  5.6, oz: -4.0 },
-        { ox:  5.6, oz:  4.0 },
+        { ox: -7.6, oz: -13.0 },
+        { ox: -7.6, oz:  -5.6 },
+        { ox: -7.6, oz:   2.6 },
+        { ox: -7.6, oz:  13.0 },
       ],
+      benches: [
+        { ox: -5.4, oz: -10.2, rot: Math.PI / 2 },
+        { ox: -5.4, oz:  -1.4, rot: Math.PI / 2 },
+      ],
+      hydrants: [
+        { ox: -8.2, oz: 7.4 },
+      ],
+    },
+    // Market St continuous sidewalk wall framing north edge of service yard (x: +26..+48, z: +6..+9.5)
+    {
+      id: 'se_yard_north',
+      x: 37,
+      z: 7.75,
+      width: 22,
+      length: 3.5,
+      style: 'sidewalk_border',
+      isPlanterStrip: true,
+      trees: [
+        { ox: -7.0, oz: 0.0 },
+        { ox:  0.0, oz: 0.0 },
+        { ox:  7.0, oz: 0.0 },
+      ],
+    },
+    // South Ave continuous sidewalk wall framing south edge of service yard (x: +26..+48, z: +32.5..+36)
+    {
+      id: 'se_yard_south',
+      x: 37,
+      z: 34.25,
+      width: 22,
+      length: 3.5,
+      style: 'sidewalk_border',
+      isPlanterStrip: true,
+      trees: [
+        { ox: -7.0, oz: 0.0 },
+        { ox:  0.0, oz: 0.0 },
+        { ox:  7.0, oz: 0.0 },
+      ],
+    },
+    // East St north service-gate pier + small gatehouse (x: +45..+48, z: +9.5..+15)
+    {
+      id: 'se_gate_north',
+      x: 46.5,
+      z: 12.25,
+      width: 3.0,
+      length: 5.5,
+      style: 'sidewalk_border',
+      parkingBooth: { ox: 0.0, oz: 1.0 },
+    },
+    // East St south service-gate pier (x: +45..+48, z: +27..+32.5)
+    {
+      id: 'se_gate_south',
+      x: 46.5,
+      z: 29.75,
+      width: 3.0,
+      length: 5.5,
+      style: 'sidewalk_border',
+      trees: [{ ox: 0.0, oz: -0.6 }],
     },
   ];
 
-  // Crosswalks at the central crossroads & avenue entrances
+  // Crosswalks + right-hand traffic stop bars at every downtown intersection (full curb-to-curb spans!)
   const crosswalks = [
-    { x:  0, z: -8.6, rot: 0, width: 13.0 },
-    { x:  0, z:  8.6, rot: 0, width: 13.0 },
-    { x: -10.6, z: 0, rot: Math.PI / 2, width: 11.0 },
-    { x:  10.6, z: 0, rot: Math.PI / 2, width: 11.0 },
-    { x:  0, z: -22.6, rot: 0, width: 13.0 },
-    { x:  0, z:  22.6, rot: 0, width: 13.0 },
+    // Central Main St & Market St 4-way signalized intersection
+    { x:   0.0, z:  -7.4, rot: 0, width: 13.6, stopBarOffset: -1.9 },
+    { x:   0.0, z:   7.4, rot: 0, width: 13.6, stopBarOffset:  1.9 },
+    { x:  -8.4, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
+    { x:   8.4, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    // Main St meets North Ave & South Ave
+    { x:   0.0, z: -34.6, rot: 0, width: 13.6, stopBarOffset:  1.9 },
+    { x:   0.0, z:  34.6, rot: 0, width: 13.6, stopBarOffset: -1.9 },
+    { x:  -8.4, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
+    { x:   8.4, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    { x:  -8.4, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
+    { x:   8.4, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    // Market St meets West St & East St
+    { x: -46.6, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    { x:  46.6, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
+    { x: -54.0, z:  -7.4, rot: 0, width: 11.6, stopBarOffset: -1.9 },
+    { x: -54.0, z:   7.4, rot: 0, width: 11.6, stopBarOffset:  1.9 },
+    { x:  54.0, z:  -7.4, rot: 0, width: 11.6, stopBarOffset: -1.9 },
+    { x:  54.0, z:   7.4, rot: 0, width: 11.6, stopBarOffset:  1.9 },
+    // Corner intersections (NW, NE, SW, SE)
+    { x: -54.0, z: -34.6, rot: 0, width: 11.6, stopBarOffset:  1.9 },
+    { x:  54.0, z: -34.6, rot: 0, width: 11.6, stopBarOffset:  1.9 },
+    { x: -54.0, z:  34.6, rot: 0, width: 11.6, stopBarOffset: -1.9 },
+    { x:  54.0, z:  34.6, rot: 0, width: 11.6, stopBarOffset: -1.9 },
+    { x: -46.6, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    { x:  46.6, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
+    { x: -46.6, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
+    { x:  46.6, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
   ];
 
+  // Traffic signal poles seated cleanly on the 4 corners of Main St & Market St
+  const trafficLights = [
+    { x: -8.0, z: -7.0, rot: 0 },
+    { x:  8.0, z: -7.0, rot: -Math.PI / 2 },
+    { x:  8.0, z:  7.0, rot: Math.PI },
+    { x: -8.0, z:  7.0, rot: Math.PI / 2 },
+  ];
+
+  // All bays strictly follow right-hand traffic on streets and real stall orientations in lots/yards!
   const freeRoamBays = isTruck
     ? [
-        { id: 'fr_t1', label: 'North Ave Freight Stop', x:  19.0, z: -24.8, rot: H_E, width: 3.4, length: 14.8, parallel: true },
-        { id: 'fr_t2', label: 'West Freight Strip',     x: -31.0, z: -15.0, rot: H_S, width: 3.4, length: 14.8, parallel: true },
-        { id: 'fr_t3', label: 'East Loading Dock',      x:  36.2, z:  15.0, rot: H_W, width: 3.5, length: 15.0, anyDirection: false },
-        { id: 'fr_t4', label: 'South Blvd Rig Bay',     x: -19.0, z:  24.8, rot: H_W, width: 3.4, length: 14.8, parallel: true },
+        { id: 'fr_t1', label: 'North Ave Freight Stop',   x:  27.5, z: -37.8, rot: H_E, width: 3.4, length: 15.0, parallel: true },
+        { id: 'fr_t2', label: 'West St Freight Zone',     x: -49.8, z: -21.0, rot: H_N, width: 3.4, length: 15.0, parallel: true },
+        { id: 'fr_t3', label: 'Commerce Loading Dock',    x:  34.0, z:  20.0, rot: H_E, width: 3.5, length: 15.0, anyDirection: false },
+        { id: 'fr_t4', label: 'South Ave Delivery Stop',  x: -27.5, z:  37.8, rot: H_W, width: 3.4, length: 15.0, parallel: true },
       ]
     : [
-        { id: 'fr_c1', label: 'Main St Parallel',       x:  -8.4, z: -15.0, rot: H_S, width: 2.85, length: 6.2, parallel: true },
-        { id: 'fr_c2', label: 'Market Ave Parallel',    x:  19.0, z:  -6.3, rot: H_E, width: 2.85, length: 6.2, parallel: true },
-        { id: 'fr_c3', label: 'Civic Park Reverse Bay', x:  15.8, z: -25.1, rot: H_N, width: 2.95, length: 5.5, anyDirection: false },
-        { id: 'fr_c4', label: 'Civic Park Pull-In',     x:  22.2, z: -25.1, rot: H_N, width: 2.95, length: 5.5, anyDirection: true },
-        { id: 'fr_c5', label: 'Angled Cafe Bay',        x: -19.0, z:   5.3, rot: H_N + 0.52, width: 2.95, length: 5.5, anyDirection: true },
-        { id: 'fr_c6', label: 'West Ave Parallel',      x: -29.8, z:  15.0, rot: H_N, width: 2.85, length: 6.2, parallel: true },
-        { id: 'fr_c7', label: 'Midtown Reverse Bay',    x: -15.8, z:  25.1, rot: H_S, width: 2.95, length: 5.5, anyDirection: false },
-        { id: 'fr_c8', label: 'East Plaza Bay',         x:  31.2, z:  15.0, rot: H_E, width: 2.95, length: 5.6, anyDirection: true },
+        { id: 'fr_c1', label: 'Main St Parallel',         x:  -5.5, z: -21.0, rot: H_S, width: 2.85, length: 6.2, parallel: true },
+        { id: 'fr_c2', label: 'Civic Park Parallel',      x:   5.5, z: -21.0, rot: H_N, width: 2.85, length: 6.2, parallel: true },
+        { id: 'fr_c3', label: 'Market St Parallel',       x:  27.0, z:  -4.6, rot: H_W, width: 2.85, length: 6.2, parallel: true },
+        { id: 'fr_c4', label: 'North Ave Parallel',       x: -27.0, z: -37.6, rot: H_E, width: 2.85, length: 6.2, parallel: true },
+        { id: 'fr_c5', label: 'Midtown Lot Reverse',      x: -27.2, z:  22.4, rot: H_N, width: 2.95, length: 5.5, anyDirection: false },
+        { id: 'fr_c6', label: 'Midtown Lot Pull-In',      x: -17.3, z:  22.4, rot: H_N, width: 2.95, length: 5.5, anyDirection: true },
+        { id: 'fr_c7', label: 'Midtown Side Bay',         x: -32.9, z:  16.2, rot: H_E, width: 2.95, length: 5.5, anyDirection: false },
+        { id: 'fr_c8', label: 'Commerce Service Bay',     x:  29.4, z:  20.0, rot: H_E, width: 2.95, length: 5.6, anyDirection: false },
       ];
 
-  // Realistic street-parked NPC city cars flanking the open practice spots (leaving wide avenues clear!)
+  // Every street-parked NPC car strictly obeys right-hand traffic!
+  //   West curb = H_S | East curb = H_N | North curb = H_W | South curb = H_E
   const parkedCars = isTruck
     ? [
-        { x: -19.0, z: -24.8, rot: H_E, type: 'van',   color: CAR_PALETTE[4] },
-        { x: -12.6, z: -24.8, rot: H_E, type: 'sedan', color: CAR_PALETTE[0] },
-        { x:  -8.4, z: -18.5, rot: H_S, type: 'sedan', color: CAR_PALETTE[5] },
-        { x:  -8.4, z: -11.5, rot: H_S, type: 'suv',   color: CAR_PALETTE[2] },
-        { x:   8.4, z:  12.0, rot: H_N, type: 'hatch', color: CAR_PALETTE[6] },
-        { x:   8.4, z:  18.2, rot: H_N, type: 'sedan', color: CAR_PALETTE[3] },
-        { x:  19.0, z:  24.8, rot: H_W, type: 'pickup', color: CAR_PALETTE[9] },
-        { x:  25.4, z:  24.8, rot: H_W, type: 'sedan', color: CAR_PALETTE[1] },
+        // Docked semi-trailer & delivery van inside the Commerce Rear Service Yard
+        { x:  31.0, z:  13.6, rot: H_E, type: 'trailer', color: CAR_PALETTE[0] },
+        { x:  29.4, z:  27.4, rot: H_E, type: 'van',     color: CAR_PALETTE[4] },
+        // Old Town Main St southbound curb cars
+        { x:  -5.5, z: -27.6, rot: H_S, type: 'sedan',   color: CAR_PALETTE[5], parallel: true },
+        { x:  -5.5, z: -16.0, rot: H_S, type: 'suv',     color: CAR_PALETTE[2], parallel: true },
+        // Civic Park Main St northbound curb car
+        { x:   5.5, z: -22.0, rot: H_N, type: 'hatch',   color: CAR_PALETTE[6], parallel: true },
+        // Midtown Municipal Parking Lot commuter cars (off the street!)
+        { x: -30.5, z:  22.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[1] },
+        { x: -23.9, z:  22.4, rot: H_N, type: 'suv',     color: CAR_PALETTE[3] },
+        { x: -17.3, z:  22.4, rot: H_N, type: 'hatch',   color: CAR_PALETTE[7] },
+        // Outer avenue right-hand curb ambience
+        { x: -27.5, z: -46.5, rot: H_W, type: 'pickup',  color: CAR_PALETTE[9], parallel: true },
+        { x:  27.5, z:  46.5, rot: H_E, type: 'sedan',   color: CAR_PALETTE[8], parallel: true },
+        { x:  58.5, z: -21.0, rot: H_N, type: 'suv',     color: CAR_PALETTE[3], parallel: true },
       ]
     : [
-        // Flanking Main St Parallel (NW block east curb)
-        { x:  -8.4, z: -21.2, rot: H_S, type: 'sedan', color: CAR_PALETTE[0] },
-        { x:  -8.4, z:  -8.8, rot: H_S, type: 'suv',   color: CAR_PALETTE[4] },
-        // Flanking Market Ave Parallel (NE block south curb)
-        { x:  12.7, z:  -6.3, rot: H_E, type: 'hatch', color: CAR_PALETTE[3] },
-        { x:  25.3, z:  -6.3, rot: H_E, type: 'sedan', color: CAR_PALETTE[5] },
-        // Flanking Civic Park Bays (NE block north curb)
-        { x:  12.6, z: -25.1, rot: H_N, type: 'suv',   color: CAR_PALETTE[6] },
-        { x:  19.0, z: -25.1, rot: H_S, type: 'sedan', color: CAR_PALETTE[2] },
-        { x:  25.4, z: -25.1, rot: H_N, type: 'van',   color: CAR_PALETTE[7] },
-        // Flanking Angled Cafe Bay (SW block north curb)
-        { x: -23.0, z:   5.3, rot: H_N + 0.52, type: 'hatch', color: CAR_PALETTE[1] },
-        { x: -15.0, z:   5.3, rot: H_N + 0.52, type: 'sedan', color: CAR_PALETTE[4] },
-        // Flanking West Ave Parallel (SW block west curb)
-        { x: -29.8, z:   8.8, rot: H_N, type: 'sedan', color: CAR_PALETTE[9] },
-        { x: -29.8, z:  21.2, rot: H_N, type: 'suv',   color: CAR_PALETTE[0] },
-        // Flanking Midtown Reverse Bay (SW block south curb)
-        { x: -19.0, z:  25.1, rot: H_S, type: 'sedan', color: CAR_PALETTE[10] },
-        { x: -12.6, z:  25.1, rot: H_S, type: 'hatch', color: CAR_PALETTE[5] },
-        // Flanking East Plaza Bay (SE block east curb)
-        { x:  31.2, z:  11.8, rot: H_E, type: 'sedan', color: CAR_PALETTE[3] },
-        { x:  31.2, z:  18.2, rot: H_E, type: 'van',   color: CAR_PALETTE[8] },
-        // Extra downtown ambience cars along outer curbs
-        { x: -19.0, z: -24.8, rot: H_E, type: 'pickup', color: CAR_PALETTE[2] },
-        { x:  19.0, z:  24.8, rot: H_W, type: 'sedan',  color: CAR_PALETTE[6] },
+        // Flanking Main St Parallel (NW block East curb -> West side of Main St -> Southbound H_S)
+        { x:  -5.5, z: -27.6, rot: H_S, type: 'sedan',   color: CAR_PALETTE[0], parallel: true },
+        { x:  -5.5, z: -14.4, rot: H_S, type: 'suv',     color: CAR_PALETTE[4], parallel: true },
+        // Flanking Civic Park Parallel (NE block West curb -> East side of Main St -> Northbound H_N)
+        { x:   5.5, z: -27.6, rot: H_N, type: 'hatch',   color: CAR_PALETTE[6], parallel: true },
+        { x:   5.5, z: -14.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[2], parallel: true },
+        // Flanking Market St Parallel (NE block South curb -> North side of Market St -> Westbound H_W)
+        { x:  20.4, z:  -4.6, rot: H_W, type: 'sedan',   color: CAR_PALETTE[5], parallel: true },
+        { x:  33.6, z:  -4.6, rot: H_W, type: 'hatch',   color: CAR_PALETTE[3], parallel: true },
+        // Flanking North Ave Parallel (NW block North curb -> South side of North Ave -> Eastbound H_E)
+        { x: -33.6, z: -37.6, rot: H_E, type: 'pickup',  color: CAR_PALETTE[9], parallel: true },
+        { x: -20.4, z: -37.6, rot: H_E, type: 'sedan',   color: CAR_PALETTE[1], parallel: true },
+        // Midtown Municipal Parking Lot — South row (all nose-out / back-in against South shop curb)
+        { x: -30.5, z:  22.4, rot: H_N, type: 'suv',     color: CAR_PALETTE[6] },
+        { x: -23.9, z:  22.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[2] },
+        { x: -20.6, z:  22.4, rot: H_N, type: 'van',     color: CAR_PALETTE[7] },
+        { x: -14.0, z:  22.4, rot: H_N, type: 'hatch',   color: CAR_PALETTE[1] },
+        // Midtown Municipal Parking Lot — West row (flanking Midtown Side Bay)
+        { x: -32.9, z:  12.4, rot: H_E, type: 'sedan',   color: CAR_PALETTE[4] },
+        // Commerce Rear Service Yard (flanking Commerce Service Bay)
+        { x:  29.4, z:  15.0, rot: H_E, type: 'van',     color: CAR_PALETTE[8] },
+        { x:  29.4, z:  25.0, rot: H_E, type: 'sedan',   color: CAR_PALETTE[3] },
+        // Authentic neighborhood street-parked cars on outer & side curbs (strict Right-Hand Traffic!)
+        { x:  24.0, z: -46.5, rot: H_W, type: 'sedan',   color: CAR_PALETTE[0], parallel: true },
+        { x:  30.6, z: -46.5, rot: H_W, type: 'hatch',   color: CAR_PALETTE[5], parallel: true },
+        { x: -27.5, z: -46.5, rot: H_W, type: 'suv',     color: CAR_PALETTE[3], parallel: true },
+        { x: -27.5, z:  46.5, rot: H_E, type: 'sedan',   color: CAR_PALETTE[7], parallel: true },
+        { x:  27.5, z:  46.5, rot: H_E, type: 'van',     color: CAR_PALETTE[10], parallel: true },
+        { x: -58.5, z: -21.0, rot: H_S, type: 'sedan',   color: CAR_PALETTE[4], parallel: true },
+        { x: -58.5, z:  21.0, rot: H_S, type: 'suv',     color: CAR_PALETTE[9], parallel: true },
+        { x:  58.5, z: -21.0, rot: H_N, type: 'sedan',   color: CAR_PALETTE[1], parallel: true },
       ];
 
   const bays = [
     ...freeRoamBays.map((b) => ({ ...b, isTarget: true })),
-    ...parkedCars.map((pc) => ({
-      x: pc.x,
-      z: pc.z,
-      rot: pc.rot,
-      width: pc.type === 'van' ? 2.85 : 2.75,
-      length: 5.6,
-    })),
+    ...parkedCars
+      .filter((pc) => pc.type !== 'trailer')
+      .map((pc) => ({
+        x: pc.x,
+        z: pc.z,
+        rot: pc.rot,
+        parallel: Boolean(pc.parallel),
+        width: pc.type === 'van' ? 2.85 : 2.75,
+        length: pc.parallel ? 6.0 : 5.5,
+      })),
   ];
 
-  // Streetlamps neatly seated on the corners of the 4 interior city blocks (never in road lanes!)
+  // Streetlamps neatly seated along the sidewalk edges of all 4 downtown blocks
   const lamps = [
-    { x: -10.8, z:  -8.8 },
-    { x: -27.2, z: -21.2 },
-    { x:  10.8, z:  -8.8 },
-    { x:  27.2, z: -21.2 },
-    { x: -10.8, z:   8.8 },
-    { x: -27.2, z:  21.2 },
-    { x:  10.8, z:   8.8 },
-    { x:  27.2, z:  21.2 },
+    { x:  -8.0, z: -21.0 },
+    { x: -46.8, z: -34.8 },
+    { x: -46.8, z:  -7.2 },
+    { x:   8.0, z: -21.0 },
+    { x:  27.5, z: -34.8 },
+    { x:  46.8, z: -34.8 },
+    { x:  46.8, z:  -7.2 },
+    { x: -46.8, z:   7.2 },
+    { x: -46.8, z:  34.8 },
+    { x:  -8.0, z:  34.8 },
+    { x:   8.0, z:  34.8 },
+    { x:  46.8, z:   7.2 },
+    { x:  46.8, z:  34.8 },
   ];
 
   return {
@@ -877,30 +1128,35 @@ export function createFreeRoamLevel(modeId = 'car') {
     difficulty: 'Open',
     parTime: 0,
     tip: isTruck
-      ? 'Cruise downtown freely and practice backing into any glowing freight bay.'
-      : 'Cruise downtown freely and practice parallel, angled, or reverse parking in any glowing spot.',
-    lot: { width: 88, height: 76 },
+      ? 'Cruise downtown and back into curbside freight zones or the Commerce rear loading dock.'
+      : 'Cruise downtown and park along Main St, inside the Midtown lot, or at Commerce Plaza.',
+    lot: { width: 120, height: 96 },
+    cityGrid,
     start: isTruck
-      ? { x: -3.2, z: 3.5, heading: H_N }
-      : { x: -2.8, z: 2.0, heading: H_N },
+      ? { x: 2.5, z: 18.0, heading: H_N }
+      : { x: 2.3, z: 16.0, heading: H_N },
     target: freeRoamBays[0],
     freeRoamBays,
     cityBlocks,
     crosswalks,
+    trafficLights,
     bays,
     parkedCars,
     islands: [],
     pillars: [],
     lamps,
     cones: [
-      { x:  8.6, z: -25.2 },
-      { x: -8.6, z:  25.2 },
+      { x: 27.0, z: 10.6 },
+      { x: 27.0, z: 31.4 },
     ],
+    // Strict right-hand traffic directional arrows on every main street segment
     arrows: [
-      { x:  -3.0, z: -15.0, rot: H_N },
-      { x:   3.0, z:  15.0, rot: H_S },
-      { x:  18.0, z:   3.0, rot: H_E },
-      { x: -18.0, z:  -3.0, rot: H_W },
+      { x:   2.6, z: -21.0, rot: H_N },
+      { x:  -2.6, z:  21.0, rot: H_S },
+      { x:  27.5, z:   2.6, rot: H_E },
+      { x: -27.5, z:  -2.6, rot: H_W },
+      { x:  27.5, z: -44.6, rot: H_W },
+      { x: -27.5, z:  44.6, rot: H_E },
     ],
   };
 }

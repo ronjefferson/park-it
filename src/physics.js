@@ -30,13 +30,13 @@ export const TRUCK_SPEC = {
   maxSteer: 0.50,            // ~28.6 deg semi-truck front axle lock
   steerSpeed: 2.2,
   steerReturn: 3.8,
-  maxForwardSpeed: 9.2,
-  maxReverseSpeed: 5.2,
-  accelForward: 8.4,
-  accelReverse: 6.2,
-  brakeDecel: 17.0,
-  handbrakeDecel: 22.0,
-  coastDecel: 4.2,
+  maxForwardSpeed: 6.4,      // m/s (~23 km/h — heavier, slower semi-rig pace vs car)
+  maxReverseSpeed: 3.6,      // m/s (~13 km/h — controlled trailer backing)
+  accelForward: 4.2,         // m/s^2 — deliberate heavy diesel acceleration
+  accelReverse: 3.4,         // m/s^2
+  brakeDecel: 13.5,          // m/s^2
+  handbrakeDecel: 20.0,      // m/s^2
+  coastDecel: 3.2,           // m/s^2
 };
 
 export function getVehicleSpec(isTruck) {
