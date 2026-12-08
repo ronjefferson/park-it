@@ -6,6 +6,10 @@ export function isDevvitRuntime() {
   return typeof globalThis !== 'undefined' && typeof globalThis.devvit !== 'undefined' && Boolean(globalThis.devvit?.entrypoints);
 }
 
+export function isDevvitInline() {
+  return isDevvitRuntime() && !isExpandedView();
+}
+
 export function isExpandedView() {
   if (isDevvitRuntime()) {
     try {

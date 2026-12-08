@@ -1,4 +1,4 @@
-import { CAR_LEVELS, TRUCK_LEVELS } from './levels.js';
+import { DAILY_CAR_LEVELS, DAILY_TRUCK_LEVELS } from './levels.js';
 
 export const DAILY_THEMES = [
   {
@@ -171,7 +171,7 @@ function getShuffledCycleDeck(mode, count, cycleIndex) {
 
 export function getDailyFixedLevel(modeId = 'car', dateKey = getTodayUTCKey()) {
   const mode = modeId === 'truck' ? 'truck' : 'car';
-  const pool = mode === 'truck' ? TRUCK_LEVELS : CAR_LEVELS;
+  const pool = mode === 'truck' ? DAILY_TRUCK_LEVELS : DAILY_CAR_LEVELS;
   const zeroBasedDay = Math.max(0, getDailyNumber(dateKey) - 1);
   const cycleIndex = Math.floor(zeroBasedDay / pool.length);
   const posInCycle = zeroBasedDay % pool.length;
@@ -222,6 +222,11 @@ export function generateDailyLevel(modeId = 'car', dateKey = getTodayUTCKey(), r
     sortedNeighbors[i].ownerTag = rivalNames[i];
   }
 
+  const allowBothDirs = Boolean(level.target?.parallel || level.target?.anyDirection);
+  const parkingTip = allowBothDirs
+    ? 'Forward or backward parking - pull or reverse into the glowing spot.'
+    : 'Backward parking - reverse into the glowing spot.';
+
   return {
     ...level,
     id: `daily_${mode}_${dateKey}`,
@@ -234,6 +239,7 @@ export function generateDailyLevel(modeId = 'car', dateKey = getTodayUTCKey(), r
     biome: biome.id,
     biomeName: biome.name,
     name: base.name,
-    tip: `${base.tip} +5s per bump.`,
+    parkingRule: allowBothDirs ? 'either' : 'backward',
+    tip: parkingTip,
   };
 }

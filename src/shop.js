@@ -327,20 +327,27 @@ export function awardCoins(econ, amount) {
 }
 
 export function applyServerEconomy(econ, serverEcon) {
-  if (!serverEcon || typeof serverEcon !== 'object') return econ;
+  const def = defaultEconomyState();
+  if (!serverEcon || typeof serverEcon !== 'object') {
+    econ.coins = def.coins;
+    econ.owned = def.owned;
+    econ.equipped = def.equipped;
+    saveEconomy(econ);
+    return econ;
+  }
   const validId = (cat, id, fallback) =>
     SHOP_CATALOG[cat].some((s) => s.id === id) ? id : fallback;
 
   econ.coins = Math.max(0, Math.floor(Number(serverEcon.coins) || 0));
   econ.owned = {
-    car: Array.isArray(serverEcon.owned?.car) ? [...new Set(['coral_coupe', ...serverEcon.owned.car])] : econ.owned.car,
-    truck: Array.isArray(serverEcon.owned?.truck) ? [...new Set(['crimson_hauler', ...serverEcon.owned.truck])] : econ.owned.truck,
-    trailer: Array.isArray(serverEcon.owned?.trailer) ? [...new Set(['parkit_classic', ...serverEcon.owned.trailer])] : econ.owned.trailer,
+    car: Array.isArray(serverEcon.owned?.car) ? [...new Set(['coral_coupe', ...serverEcon.owned.car])] : def.owned.car,
+    truck: Array.isArray(serverEcon.owned?.truck) ? [...new Set(['crimson_hauler', ...serverEcon.owned.truck])] : def.owned.truck,
+    trailer: Array.isArray(serverEcon.owned?.trailer) ? [...new Set(['parkit_classic', ...serverEcon.owned.trailer])] : def.owned.trailer,
   };
   econ.equipped = {
-    car: validId('car', serverEcon.equipped?.car, econ.equipped.car),
-    truck: validId('truck', serverEcon.equipped?.truck, econ.equipped.truck),
-    trailer: validId('trailer', serverEcon.equipped?.trailer, econ.equipped.trailer),
+    car: validId('car', serverEcon.equipped?.car, def.equipped.car),
+    truck: validId('truck', serverEcon.equipped?.truck, def.equipped.truck),
+    trailer: validId('trailer', serverEcon.equipped?.trailer, def.equipped.trailer),
   };
   saveEconomy(econ);
   return econ;

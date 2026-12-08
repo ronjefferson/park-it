@@ -6,6 +6,22 @@ const DAILY_LOCAL_BOARD_KEY = 'parkit_daily_board_v2';
 const TOTALS_LOCAL_KEY = 'parkit_totals_v1';
 const GHOST_KEY = 'parkit_ghosts_v1';
 const PLAYER_NAME_KEY = 'parkit_username_v1';
+const ACTIVE_USER_KEY = 'parkit_active_user_v1';
+const ECONOMY_CACHE_KEY = 'parkit_economy_v1';
+const RECORDS_CACHE_KEY = 'parkit_time_records_v2';
+
+export function clearAllCachedPlayerData() {
+  try {
+    localStorage.removeItem(STREAK_KEY);
+    localStorage.removeItem(DAILY_LOCAL_BOARD_KEY);
+    localStorage.removeItem(TOTALS_LOCAL_KEY);
+    localStorage.removeItem(GHOST_KEY);
+    localStorage.removeItem(PLAYER_NAME_KEY);
+    localStorage.removeItem(ECONOMY_CACHE_KEY);
+    localStorage.removeItem(RECORDS_CACHE_KEY);
+  } catch {
+  }
+}
 
 const backendState = {
   checked: false,
@@ -29,6 +45,7 @@ async function apiFetch(path, options = {}) {
   try {
     const resp = await fetch(path, {
       ...options,
+      cache: 'no-store',
       signal: controller.signal,
       headers: {
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -112,11 +129,14 @@ function normalizeDailyProgress(raw) {
 }
 
 function cacheDailyProgress(modeId, dateKey, progressObj) {
-  if (!progressObj || typeof progressObj !== 'object') return;
   try {
     const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
     const key = `${modeId}_${dateKey}`;
-    localData[key] = normalizeDailyProgress(progressObj);
+    if (!progressObj || typeof progressObj !== 'object') {
+      delete localData[key];
+    } else {
+      localData[key] = normalizeDailyProgress(progressObj);
+    }
     localStorage.setItem(DAILY_LOCAL_BOARD_KEY, JSON.stringify(localData));
   } catch {
   }
@@ -191,19 +211,30 @@ export async function bootstrapPlayerData() {
   backendState.runtime = data.runtime || 'local';
   backendState.authenticated = Boolean(data.authenticated);
 
-  if (data.username) {
-    setPlayerUsername(data.username);
+  const incomingUserKey = data.userId
+    ? `uid:${data.userId}`
+    : data.authenticated && data.username
+      ? `uname:${data.username}`
+      : 'guest';
+
+  let userChanged = false;
+  try {
+    const prevUserKey = localStorage.getItem(ACTIVE_USER_KEY);
+    if (prevUserKey !== incomingUserKey) {
+      clearAllCachedPlayerData();
+      localStorage.setItem(ACTIVE_USER_KEY, incomingUserKey);
+      userChanged = true;
+    }
+  } catch {
   }
-  if (data.streak) {
-    cacheStreakState(data.streak);
+
+  setPlayerUsername(data.username || 'u/Guest');
+  cacheStreakState(data.streak || { count: 0, lastDate: null });
+  if (data.todayKey) {
+    cacheDailyProgress('car', data.todayKey, data.dailyResults?.car || null);
+    cacheDailyProgress('truck', data.todayKey, data.dailyResults?.truck || null);
   }
-  if (data.todayKey && data.dailyResults) {
-    if (data.dailyResults.car) cacheDailyProgress('car', data.todayKey, data.dailyResults.car);
-    if (data.dailyResults.truck) cacheDailyProgress('truck', data.todayKey, data.dailyResults.truck);
-  }
-  if (data.totals) {
-    cachePlayerTotals(data.totals);
-  }
+  cachePlayerTotals(data.totals || defaultTotalsState());
   if (data.topRivals) {
     backendState.liveRivals = {
       car: Array.isArray(data.topRivals.car) ? data.topRivals.car : [],
@@ -211,7 +242,7 @@ export async function bootstrapPlayerData() {
     };
   }
 
-  return { ok: true, ...data };
+  return { ok: true, userChanged, ...data };
 }
 
 export function getRivalNamesForToday(modeId) {
@@ -551,38 +582,37 @@ export function buildShareScorecard({
   isDaily,
   dateKey,
   points,
-  attemptsUsed,
-  totalTime,
-  bumps,
-  alignPct,
-  stars,
-  rank,
-  streak,
+  pointsBreakdown,
 }) {
   const modeLabel = modeId === 'truck' ? 'Truck' : 'Car';
-  const theme = getDailyTheme(dateKey);
   const dayNum = getDailyNumber(dateKey);
   const header = isDaily
-    ? `ParkIt Daily #${dayNum} - ${levelName} (${modeLabel} · ${theme.name})`
-    : `ParkIt ${modeLabel} - ${levelName}`;
+    ? `ParkIt Daily #${dayNum} · ${levelName} (${modeLabel})`
+    : `ParkIt · ${levelName} (${modeLabel})`;
 
-  const bumpText = bumps === 0 ? '0 bumps' : `${bumps} bump${bumps > 1 ? 's' : ''} (+${bumps * 5}s)`;
-  const perfectTag = alignPct >= 92 ? ' | Perfect' : '';
-  const ptsText = typeof points === 'number' ? `Score: ${points} pts` : '';
-  const attemptLine = isDaily && attemptsUsed ? ` | Attempt ${attemptsUsed}/${MAX_DAILY_ATTEMPTS}` : '';
-  const rankLine = isDaily && rank ? `\nRank #${rank} | ${streak}d Streak` : '';
-
-  return `${header}\n${ptsText}${attemptLine}\nTime: ${totalTime.toFixed(2)}s (${bumpText}) | ${stars}/3 Stars\nParking: ${alignPct}%${perfectTag}${rankLine}`;
+  const scoreLine = `Total Points: ${Math.round(Number(points) || 0).toLocaleString()} pts`;
+  if (pointsBreakdown) {
+    const b = pointsBreakdown;
+    const bumpStr = b.cleanPts >= 0 ? `Bumps +${b.cleanPts}` : `Bumps ${b.cleanPts}`;
+    return `${header}\n${scoreLine}\nFinish +${b.base} | Time +${b.speedPts} | Alignment +${b.qualityPts} | ${bumpStr}`;
+  }
+  return `${header}\n${scoreLine}`;
 }
 
-export async function shareScorecard(text) {
-  if (backendState.runtime === 'devvit' || window.location.hostname.includes('devvit')) {
+export async function shareScorecard(text, sharePayload = null) {
+  if (sharePayload && (backendState.runtime === 'devvit' || window.location.hostname.includes('devvit'))) {
     const res = await apiFetch('/api/daily/share', {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(sharePayload),
     });
     if (res.ok && res.data?.ok) {
       return { ok: true, method: 'reddit' };
+    }
+    if (res.status === 429) {
+      return { ok: false, method: 'rate_limited', error: res.data?.error || 'Wait a minute before sharing again.' };
+    }
+    if (res.data?.text) {
+      text = res.data.text;
     }
   }
 

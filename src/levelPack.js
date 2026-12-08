@@ -1238,29 +1238,67 @@ function buildTruckLayout(layout, rng, tier, variant) {
   };
 }
 
-export function buildCarLevelPack(baseHandcraftedLevels) {
-  const levels = baseHandcraftedLevels.map((lv, idx) => {
+function formatPracticeTip(lv) {
+  const allowBothDirs = Boolean(lv.target?.parallel || lv.target?.anyDirection);
+  const raw = String(lv.tip || '').trim();
+  const body = raw ? raw.charAt(0).toLowerCase() + raw.slice(1) : 'park inside the glowing bay.';
+  return allowBothDirs
+    ? `Forward or backward parking - ${body}`
+    : `Backward parking - ${body}`;
+}
+
+export function buildPracticeCarLevels(baseHandcraftedLevels) {
+  return baseHandcraftedLevels.map((lv, idx) => {
     const num = idx + 1;
+    const allowBothDirs = Boolean(lv.target?.parallel || lv.target?.anyDirection);
     return {
       ...lv,
       id: num,
       mode: 'car',
-      name: `Level ${num}a`,
+      isPractice: true,
+      name: `${num}. ${lv.name}`,
+      shortName: lv.name,
       difficulty: lv.difficulty === 'Expert' ? 'Pro' : lv.difficulty,
       surface: lv.biome === 'rural' ? 'dirt' : lv.surface || 'asphalt',
+      parkingRule: allowBothDirs ? 'either' : 'backward',
+      tip: formatPracticeTip(lv),
     };
   });
+}
 
-  for (let num = levels.length + 1; num <= 61; num++) {
-    const rng = createSeededRng(`parkit_fixed_car_v1_${num}`);
-    const tier = getTierForLevelNum(num, false);
-    const biome = BIOME_CYCLE_CAR[(num - 1) % BIOME_CYCLE_CAR.length];
-    const layout = CAR_LAYOUTS[(num - 7) % CAR_LAYOUTS.length];
-    const variant = Math.floor((num - 7) / CAR_LAYOUTS.length) + (num % 4);
+export function buildPracticeTruckLevels(baseHandcraftedLevels) {
+  return baseHandcraftedLevels.map((lv, idx) => {
+    const num = idx + 1;
+    const allowBothDirs = Boolean(lv.target?.parallel || lv.target?.anyDirection);
+    return {
+      ...lv,
+      id: num,
+      mode: 'truck',
+      isTruck: true,
+      isPractice: true,
+      name: `${num}. ${lv.name}`,
+      shortName: lv.name,
+      difficulty: lv.difficulty === 'Expert' ? 'Pro' : lv.difficulty,
+      surface: lv.biome === 'rural' ? 'dirt' : lv.surface || 'asphalt',
+      parkingRule: allowBothDirs ? 'either' : 'backward',
+      tip: formatPracticeTip(lv),
+    };
+  });
+}
+
+export function buildDailyCarLevelPack() {
+  const levels = [];
+  for (let seedNum = 7; seedNum <= 61; seedNum++) {
+    const dailyId = seedNum - 6;
+    const rng = createSeededRng(`parkit_fixed_car_v1_${seedNum}`);
+    const tier = getTierForLevelNum(seedNum, false);
+    const biome = BIOME_CYCLE_CAR[(seedNum - 1) % BIOME_CYCLE_CAR.length];
+    const layout = CAR_LAYOUTS[(seedNum - 7) % CAR_LAYOUTS.length];
+    const variant = Math.floor((seedNum - 7) / CAR_LAYOUTS.length) + (seedNum % 4);
 
     const raw = buildCarLayout(layout, rng, tier, variant);
-    if ((num + variant) % 2 === 1) mirrorLevelX(raw);
-    if (num % 5 === 0) mirrorLevelZ(raw);
+    if ((seedNum + variant) % 2 === 1) mirrorLevelX(raw);
+    if (seedNum % 5 === 0) mirrorLevelZ(raw);
     applySubtleJitter(rng, raw, tier);
     enforceLevelIntegrity(raw);
 
@@ -1273,9 +1311,9 @@ export function buildCarLevelPack(baseHandcraftedLevels) {
 
     levels.push({
       ...raw,
-      id: num,
+      id: dailyId,
       mode: 'car',
-      name: `Level ${num}a`,
+      name: `Level ${dailyId}a`,
       biome,
       surface: biome === 'rural' ? 'dirt' : 'asphalt',
       difficulty: tier.label,
@@ -1288,30 +1326,19 @@ export function buildCarLevelPack(baseHandcraftedLevels) {
   return levels;
 }
 
-export function buildTruckLevelPack(baseHandcraftedLevels) {
-  const levels = baseHandcraftedLevels.map((lv, idx) => {
-    const num = idx + 1;
-    return {
-      ...lv,
-      id: num,
-      mode: 'truck',
-      isTruck: true,
-      name: `Level ${num}b`,
-      difficulty: lv.difficulty === 'Expert' ? 'Pro' : lv.difficulty,
-      surface: lv.biome === 'rural' ? 'dirt' : lv.surface || 'asphalt',
-    };
-  });
-
-  for (let num = levels.length + 1; num <= 61; num++) {
-    const rng = createSeededRng(`parkit_fixed_truck_v1_${num}`);
-    const tier = getTierForLevelNum(num, true);
-    const biome = BIOME_CYCLE_TRUCK[(num - 1) % BIOME_CYCLE_TRUCK.length];
-    const layout = TRUCK_LAYOUTS[(num - 5) % TRUCK_LAYOUTS.length];
-    const variant = Math.floor((num - 5) / TRUCK_LAYOUTS.length) + (num % 3);
+export function buildDailyTruckLevelPack() {
+  const levels = [];
+  for (let seedNum = 5; seedNum <= 61; seedNum++) {
+    const dailyId = seedNum - 4;
+    const rng = createSeededRng(`parkit_fixed_truck_v1_${seedNum}`);
+    const tier = getTierForLevelNum(seedNum, true);
+    const biome = BIOME_CYCLE_TRUCK[(seedNum - 1) % BIOME_CYCLE_TRUCK.length];
+    const layout = TRUCK_LAYOUTS[(seedNum - 5) % TRUCK_LAYOUTS.length];
+    const variant = Math.floor((seedNum - 5) / TRUCK_LAYOUTS.length) + (seedNum % 3);
 
     const raw = buildTruckLayout(layout, rng, tier, variant);
-    if ((num + variant) % 2 === 1) mirrorLevelX(raw);
-    if (num % 6 === 0) mirrorLevelZ(raw);
+    if ((seedNum + variant) % 2 === 1) mirrorLevelX(raw);
+    if (seedNum % 6 === 0) mirrorLevelZ(raw);
     applySubtleJitter(rng, raw, tier);
     enforceLevelIntegrity(raw);
 
@@ -1322,10 +1349,10 @@ export function buildTruckLevelPack(baseHandcraftedLevels) {
 
     levels.push({
       ...raw,
-      id: num,
+      id: dailyId,
       mode: 'truck',
       isTruck: true,
-      name: `Level ${num}b`,
+      name: `Level ${dailyId}b`,
       biome,
       surface: biome === 'rural' ? 'dirt' : 'asphalt',
       difficulty: tier.label,

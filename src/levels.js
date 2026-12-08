@@ -1,5 +1,10 @@
 import { getOBBCorners } from './physics.js';
-import { buildCarLevelPack, buildTruckLevelPack } from './levelPack.js';
+import {
+  buildPracticeCarLevels,
+  buildPracticeTruckLevels,
+  buildDailyCarLevelPack,
+  buildDailyTruckLevelPack,
+} from './levelPack.js';
 
 export const CAR_PALETTE = [
   0x2589f5,
@@ -462,7 +467,9 @@ const BASE_CAR_LEVELS = [
   },
 ];
 
-export const CAR_LEVELS = buildCarLevelPack(BASE_CAR_LEVELS);
+export const PRACTICE_CAR_LEVELS = buildPracticeCarLevels(BASE_CAR_LEVELS);
+export const DAILY_CAR_LEVELS = buildDailyCarLevelPack();
+export const CAR_LEVELS = DAILY_CAR_LEVELS;
 
 const BASE_TRUCK_LEVELS = [
   {
@@ -666,7 +673,9 @@ const BASE_TRUCK_LEVELS = [
   },
 ];
 
-export const TRUCK_LEVELS = buildTruckLevelPack(BASE_TRUCK_LEVELS);
+export const PRACTICE_TRUCK_LEVELS = buildPracticeTruckLevels(BASE_TRUCK_LEVELS);
+export const DAILY_TRUCK_LEVELS = buildDailyTruckLevelPack();
+export const TRUCK_LEVELS = DAILY_TRUCK_LEVELS;
 
 export function createTruckFreeRoamLevel() {
   const portBlocks = [
@@ -1267,21 +1276,21 @@ export function createFreeRoamLevel(modeId = 'car') {
 export const MODES = {
   car: {
     id: 'car',
-    title: 'Car Mode',
-    subtitle: 'Compact Coupe · 61 Parking Lots',
-    badge: '61 LOTS',
-    levels: CAR_LEVELS,
+    title: 'Practice · Car',
+    subtitle: 'Compact Coupe · 6 Practice Lots',
+    badge: '6 LOTS',
+    levels: PRACTICE_CAR_LEVELS,
   },
   truck: {
     id: 'truck',
-    title: 'Truck & Trailer',
-    subtitle: 'Articulated Semi-Rig · 61 Freight Yards',
-    badge: '61 DOCKS',
-    levels: TRUCK_LEVELS,
+    title: 'Practice · Truck',
+    subtitle: 'Articulated Semi-Rig · 4 Practice Docks',
+    badge: '4 DOCKS',
+    levels: PRACTICE_TRUCK_LEVELS,
   },
 };
 
-export const LEVELS = CAR_LEVELS;
+export const LEVELS = PRACTICE_CAR_LEVELS;
 
 export function buildLevelColliders(level) {
   const colliders = [];

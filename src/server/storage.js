@@ -1,5 +1,5 @@
 import { MODES } from '../levels.js';
-import { getTodayUTCKey, generateDailyLevel } from '../daily.js';
+import { getTodayUTCKey, getDailyNumber, generateDailyLevel } from '../daily.js';
 import { SHOP_CATALOG, MAX_DAILY_ATTEMPTS, getSkinById, calculateCoinReward, calculateLevelPoints } from '../shop.js';
 
 export const BUMP_PENALTY_SEC = 5;
@@ -9,6 +9,51 @@ const LB_TTL_SEC = 45 * 86400;
 const GHOST_TTL_SEC = 30 * 86400;
 const MAX_GHOST_FRAMES = 600;
 const MAX_DAILY_HISTORY = 61;
+const MAX_DAILY_PRACTICE_COINS = 1500;
+const PRACTICE_COOLDOWN_SEC = 4;
+
+function rateLimitKey(bucket, userId) {
+  return `${PREFIX}:rl:${bucket}:${userId}`;
+}
+
+function practiceCoinCapKey(userId, dateKey) {
+  return `${PREFIX}:pcoins:${userId}:${dateKey}`;
+}
+
+export async function checkRateLimit(redis, bucket, userId, cooldownSec) {
+  if (!userId) return { allowed: false };
+  const key = rateLimitKey(bucket, userId);
+  const existing = await redis.get(key);
+  if (existing) {
+    return { allowed: false };
+  }
+  await redis.set(key, String(Date.now()));
+  await redis.expire(key, Math.max(1, Math.floor(cooldownSec)));
+  return { allowed: true };
+}
+
+function computeMinRealisticTime(level) {
+  if (!level?.start || !level?.target) return 2.0;
+  const dist = Math.hypot(level.target.x - level.start.x, level.target.z - level.start.z);
+  const maxSpeed = level.isTruck ? 6.4 : 10.5;
+  return Number(Math.max(2.0, dist / maxSpeed + 0.5).toFixed(2));
+}
+
+function validateGhostTrajectory(frames, level, rawTime) {
+  if (!Array.isArray(frames) || frames.length < 2) return true;
+  if (!level?.start || !level?.target) return true;
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+  if (!Array.isArray(first) || !Array.isArray(last)) return false;
+  const startDist = Math.hypot((Number(first[1]) || 0) - level.start.x, (Number(first[2]) || 0) - level.start.z);
+  if (startDist > 6.5) return false;
+  const targetRadius = Math.max(level.target.width || 3, level.target.length || 6) * 1.15;
+  const endDist = Math.hypot((Number(last[1]) || 0) - level.target.x, (Number(last[2]) || 0) - level.target.z);
+  if (endDist > targetRadius) return false;
+  const lastT = Number(last[0]) || 0;
+  if (Math.abs(lastT - rawTime) > 4.5) return false;
+  return true;
+}
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STAGE_KEY_RE = /^(car|truck)_[a-zA-Z0-9-]{1,20}$/;
@@ -526,6 +571,15 @@ export async function recordDailySubmission(redis, { userId, username, payload }
   const totalTime = Number((rawTime + penaltySec).toFixed(2));
 
   const dailyLv = generateDailyLevel(modeId, dateKey);
+  const minTime = computeMinRealisticTime(dailyLv);
+  if (rawTimeNum < minTime) {
+    return { ok: false, status: 400, error: 'Run time is below the physical minimum for this level.' };
+  }
+  const cleanGhostCandidate = sanitizeGhostFrames(payload.ghostFrames, modeId === 'truck');
+  if (cleanGhostCandidate && !validateGhostTrajectory(cleanGhostCandidate, dailyLv, rawTimeNum)) {
+    return { ok: false, status: 400, error: 'Run replay failed verification.' };
+  }
+
   const stars = computeStars(dailyLv.parTime, totalTime, bumps);
   const pointsBreakdown = calculateLevelPoints({
     totalTime,
@@ -562,6 +616,7 @@ export async function recordDailySubmission(redis, { userId, username, payload }
         attemptsUsed: nextAttemptsUsed,
         attempts: nextAttempts,
         bestPoints: points,
+        pointsBreakdown,
         totalTime,
         rawTime,
         penaltySec,
@@ -698,9 +753,20 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
     return { ok: false, status: 400, error: 'Unknown practice level.' };
   }
 
+  const rl = await checkRateLimit(redis, 'practice', userId, PRACTICE_COOLDOWN_SEC);
+  if (!rl.allowed) {
+    return { ok: false, status: 429, error: 'Too many submissions. Please wait a moment.' };
+  }
+
   const rawTimeNum = Number(payload.rawTime ?? payload.totalTime);
-  if (!Number.isFinite(rawTimeNum) || rawTimeNum < 1.0 || rawTimeNum > 600) {
+  const minTime = computeMinRealisticTime(level);
+  if (!Number.isFinite(rawTimeNum) || rawTimeNum < minTime || rawTimeNum > 600) {
     return { ok: false, status: 400, error: 'Invalid run time.' };
+  }
+
+  const cleanGhostCandidate = sanitizeGhostFrames(payload.ghostFrames, Boolean(level.isTruck));
+  if (cleanGhostCandidate && !validateGhostTrajectory(cleanGhostCandidate, level, rawTimeNum)) {
+    return { ok: false, status: 400, error: 'Run replay failed verification.' };
   }
 
   const bumps = Math.max(0, Math.min(50, Math.floor(Number(payload.bumps) || 0)));
@@ -717,7 +783,7 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
     bumps,
   });
   const points = pointsBreakdown.total;
-  const reward = calculateCoinReward({
+  const baseReward = calculateCoinReward({
     totalTime,
     parTime: level.parTime,
     bumps,
@@ -725,6 +791,17 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
     isDaily: false,
     isTruck: Boolean(level.isTruck),
   });
+
+  const todayKey = getTodayUTCKey();
+  const capKey = practiceCoinCapKey(userId, todayKey);
+  const earnedToday = Math.max(0, Math.floor(Number(await redis.get(capKey)) || 0));
+  const remainingCap = Math.max(0, MAX_DAILY_PRACTICE_COINS - earnedToday);
+  const grantedCoins = Math.min(baseReward.total, remainingCap);
+  const reward = { ...baseReward, total: grantedCoins };
+  if (grantedCoins > 0) {
+    await redis.set(capKey, String(earnedToday + grantedCoins));
+    await redis.expire(capKey, 2 * 86400);
+  }
 
   const profile = await getPlayerProfile(redis, userId, username);
   const recKey = `${modeId}_${level.id}`;
@@ -735,17 +812,15 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
   profile.records[recKey] = {
     bestTime: prev ? Math.min(prev.bestTime, totalTime) : totalTime,
     bestPoints: Math.max(prevPts, points),
+    pointsBreakdown: isNewBest ? pointsBreakdown : prev?.pointsBreakdown || pointsBreakdown,
     stars: prev ? Math.max(prev.stars || 0, stars) : stars,
   };
-  profile.economy.coins = Math.max(0, Math.floor(profile.economy.coins + reward.total));
+  profile.economy.coins = Math.max(0, Math.floor(profile.economy.coins + grantedCoins));
 
-  if (isNewBest) {
-    const cleanGhost = sanitizeGhostFrames(payload.ghostFrames, Boolean(level.isTruck));
-    if (cleanGhost) {
-      const gKey = ghostKey(recKey, userId);
-      await redis.set(gKey, JSON.stringify(cleanGhost));
-      await redis.expire(gKey, GHOST_TTL_SEC);
-    }
+  if (isNewBest && cleanGhostCandidate) {
+    const gKey = ghostKey(recKey, userId);
+    await redis.set(gKey, JSON.stringify(cleanGhostCandidate));
+    await redis.expire(gKey, GHOST_TTL_SEC);
   }
 
   await savePlayerProfileFields(redis, userId, {
@@ -828,4 +903,57 @@ export async function getGhostFromRedis(redis, { userId, stageKey }) {
   const raw = await redis.get(ghostKey(stageKey, userId));
   const parsed = safeJsonParse(raw, null);
   return Array.isArray(parsed) && parsed.length >= 2 ? parsed : null;
+}
+
+export async function buildServerShareScorecard(redis, { userId, username, payload }) {
+  const modeId = normalizeModeId(payload.modeId);
+  const modeLabel = modeId === 'truck' ? 'Truck' : 'Car';
+  const isDaily = Boolean(payload.isDaily);
+  const todayKey = getTodayUTCKey();
+  const profile = await getPlayerProfile(redis, userId, username, todayKey);
+
+  if (isDaily) {
+    const dateKey = normalizeDateKey(payload.dateKey);
+    if (!isValidSubmissionDate(dateKey, todayKey)) {
+      return { ok: false, status: 400, error: 'Daily share date is outside the active UTC window.' };
+    }
+    const entry = profile.daily[`${modeId}_${dateKey}`];
+    if (!entry || !(entry.bestPoints > 0)) {
+      return { ok: false, status: 400, error: 'Complete this daily challenge first before sharing.' };
+    }
+    const dailyLv = generateDailyLevel(modeId, dateKey);
+    const dayNum = getDailyNumber(dateKey);
+    const b =
+      entry.pointsBreakdown ||
+      calculateLevelPoints({
+        totalTime: entry.totalTime ?? dailyLv.parTime,
+        parTime: dailyLv.parTime,
+        alignPct: entry.alignPct ?? 85,
+        bumps: entry.bumps ?? 0,
+      });
+    const bumpStr = b.cleanPts >= 0 ? `Bumps +${b.cleanPts}` : `Bumps ${b.cleanPts}`;
+    const text = `ParkIt Daily #${dayNum} · ${dailyLv.name} (${modeLabel})\nTotal Points: ${entry.bestPoints.toLocaleString()} pts\nFinish +${b.base} | Time +${b.speedPts} | Alignment +${b.qualityPts} | ${bumpStr}`;
+    return { ok: true, text };
+  }
+
+  const levelId = Number(payload.levelId);
+  const level = MODES[modeId]?.levels?.find((l) => l.id === levelId);
+  if (!level) {
+    return { ok: false, status: 400, error: 'Unknown level.' };
+  }
+  const rec = profile.records[`${modeId}_${level.id}`];
+  if (!rec || !(rec.bestPoints > 0)) {
+    return { ok: false, status: 400, error: 'Complete this level first before sharing.' };
+  }
+  const b = rec.pointsBreakdown;
+  const header = `ParkIt · ${level.name} (${modeLabel})`;
+  const scoreLine = `Total Points: ${rec.bestPoints.toLocaleString()} pts`;
+  if (b) {
+    const bumpStr = b.cleanPts >= 0 ? `Bumps +${b.cleanPts}` : `Bumps ${b.cleanPts}`;
+    return {
+      ok: true,
+      text: `${header}\n${scoreLine}\nFinish +${b.base} | Time +${b.speedPts} | Alignment +${b.qualityPts} | ${bumpStr}`,
+    };
+  }
+  return { ok: true, text: `${header}\n${scoreLine}` };
 }

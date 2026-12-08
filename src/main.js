@@ -42,7 +42,7 @@ import {
   applyServerEconomy,
   purchaseOrEquipSkin,
 } from './shop.js';
-import { tryExpandOnUserAction, toggleExpandView, consumePendingLaunch } from './devvitMode.js';
+import { isDevvitInline, tryExpandOnUserAction, toggleExpandView, consumePendingLaunch } from './devvitMode.js';
 import { GameScene } from './scene.js';
 import { ShopPreviewStage } from './shopPreview.js';
 import { SoundEngine } from './audio.js';
@@ -200,11 +200,12 @@ class ParkItGame {
       menuPlayView: document.getElementById('menu-play-view'),
       menuModeView: document.getElementById('menu-mode-view'),
       menuPracticeTypeView: document.getElementById('menu-practice-type-view'),
+      menuPracticeVehicle: document.getElementById('menu-practice-vehicle'),
       menuModeTitle: document.getElementById('menu-mode-title'),
-      menuPracticeVehicleCrumb: document.getElementById('menu-practice-vehicle-crumb'),
-      menuPracticeLotsBtn: document.getElementById('menu-practice-lots-btn'),
+      openLevelsBtn: document.getElementById('open-levels-btn'),
       modeLabel: document.getElementById('hud-mode-label'),
       levelName: document.getElementById('hud-level-name'),
+      levelChevron: document.getElementById('hud-level-chevron'),
       difficulty: document.getElementById('hud-difficulty'),
       parWrap: document.getElementById('hud-par-wrap'),
       bestDot: document.getElementById('hud-best-dot'),
@@ -243,6 +244,10 @@ class ParkItGame {
       speedVal: document.getElementById('hud-speed'),
       offscreen: document.getElementById('offscreen-indicator'),
       offscreenArrow: document.querySelector('#offscreen-indicator .offscreen-arrow'),
+      levelsModal: document.getElementById('levels-modal'),
+      levelsModalTitle: document.getElementById('levels-modal-title'),
+      levelsModalSub: document.getElementById('levels-modal-sub'),
+      levelsGrid: document.getElementById('levels-grid'),
       settingsModal: document.getElementById('settings-modal'),
       settingsFooter: document.getElementById('settings-footer'),
       settingsMenuBtn: document.getElementById('settings-menu-btn'),
@@ -254,13 +259,13 @@ class ParkItGame {
       optGhostOff: document.getElementById('opt-ghost-off'),
       optSoundOn: document.getElementById('opt-sound-on'),
       optSoundOff: document.getElementById('opt-sound-off'),
-      levelsModal: document.getElementById('levels-modal'),
-      levelsModalTitle: document.getElementById('levels-modal-title'),
-      levelsModalSub: document.getElementById('levels-modal-sub'),
-      levelsFilterBar: document.getElementById('levels-filter-bar'),
-      levelsGrid: document.getElementById('levels-grid'),
+      settingsControlsLabel: document.getElementById('settings-controls-label'),
+      controlsGridDesktop: document.getElementById('controls-grid-desktop'),
+      controlsGridMobile: document.getElementById('controls-grid-mobile'),
       leaderboardModal: document.getElementById('leaderboard-modal'),
       lbModalSub: document.getElementById('lb-modal-sub'),
+      lbScopeSlider: document.getElementById('lb-scope-slider'),
+      lbVehicleSlider: document.getElementById('lb-vehicle-slider'),
       lbScopeDaily: document.getElementById('lb-scope-daily'),
       lbScopeTotal: document.getElementById('lb-scope-total'),
       lbTabCar: document.getElementById('lb-tab-car'),
@@ -296,6 +301,10 @@ class ParkItGame {
       vPointsEarned: document.getElementById('v-points-earned'),
       vPointsMeta: document.getElementById('v-points-meta'),
       vPointsBreakdown: document.getElementById('v-points-breakdown'),
+      vPtsBase: document.getElementById('v-pts-base'),
+      vPtsSpeed: document.getElementById('v-pts-speed'),
+      vPtsQuality: document.getElementById('v-pts-quality'),
+      vPtsClean: document.getElementById('v-pts-clean'),
       vCoinsEarned: document.getElementById('v-coins-earned'),
       vCoinsWallet: document.getElementById('v-coins-wallet'),
       vTime: document.getElementById('v-time'),
@@ -317,12 +326,14 @@ class ParkItGame {
       featuredCarCard: document.getElementById('featured-car-card'),
       featuredTruckCard: document.getElementById('featured-truck-card'),
       featuredCarTitle: document.getElementById('featured-car-title'),
+      featuredCarTip: document.getElementById('featured-car-tip'),
       featuredCarMeta: document.getElementById('featured-car-meta'),
       featuredCarImg: document.getElementById('featured-car-img'),
       featuredCarProgress: document.getElementById('featured-car-progress'),
       featuredCarTotal: document.getElementById('featured-car-total'),
       featuredCarPlayBtn: document.getElementById('featured-car-play-btn'),
       featuredTruckTitle: document.getElementById('featured-truck-title'),
+      featuredTruckTip: document.getElementById('featured-truck-tip'),
       featuredTruckMeta: document.getElementById('featured-truck-meta'),
       featuredTruckImg: document.getElementById('featured-truck-img'),
       featuredTruckProgress: document.getElementById('featured-truck-progress'),
@@ -341,7 +352,6 @@ class ParkItGame {
     this.inMapExplorer = false;
     this.explorerModeId = 'car';
     this.explorerTopDown = false;
-    this.levelsFilter = 'all';
     this.lbScope = 'daily';
     this._featuredPreviewCacheKey = null;
     this._featuredPreviewUrls = { car: null, truck: null };
@@ -354,20 +364,41 @@ class ParkItGame {
     this._bindEvents();
     this._syncSettingsUI();
     this._updateMenuUI();
+    document.body.classList.toggle('devvit-inline', isDevvitInline());
 
     this._loadDailyLevel('car', true);
     this.showMainMenu();
+
+    this._hydrateDone = false;
+    this._hydratePromise = this._hydrateFromBackend().finally(() => {
+      this._hydrateDone = true;
+    });
 
     const pendingLaunch = consumePendingLaunch();
     if (pendingLaunch?.action === 'play_menu') {
       this._showMenuPlay();
     } else if (pendingLaunch?.action === 'daily') {
       this.startDaily(pendingLaunch.modeId || 'car');
+    } else if (pendingLaunch?.action === 'practice_levels') {
+      this._showMenuPracticeType(pendingLaunch.modeId || 'car');
+      this._openLevelsModal(pendingLaunch.modeId || 'car');
+    } else if (pendingLaunch?.action === 'practice') {
+      this.startMode(pendingLaunch.modeId || 'car', Number(pendingLaunch.index) || 0);
+    } else if (pendingLaunch?.action === 'freeroam') {
+      this.startFreeRoam(pendingLaunch.modeId || 'car');
     } else if (pendingLaunch?.action === 'explorer') {
       this._openMapExplorer(pendingLaunch.modeId || 'car');
+    } else if (pendingLaunch?.action === 'daily_challenges') {
+      requestAnimationFrame(() => {
+        this.dom.menuFeaturedDaily?.scrollIntoView({ behavior: 'auto', block: 'start' });
+      });
+    } else if (pendingLaunch?.action === 'shop') {
+      this._openShopModal(pendingLaunch.tab || 'car');
+    } else if (pendingLaunch?.action === 'leaderboard') {
+      this._openLeaderboardModal(pendingLaunch.modeId || 'car', pendingLaunch.scope || 'daily');
+    } else if (pendingLaunch?.action === 'settings') {
+      this._openSettingsModal();
     }
-
-    this._hydrateFromBackend();
 
     this.lastFrame = performance.now();
     this.simTime = 0;
@@ -378,40 +409,51 @@ class ParkItGame {
     const data = await bootstrapPlayerData();
     if (!data?.ok) return;
 
-    if (data.economy) {
-      const prevEq = { ...this.economy.equipped };
-      applyServerEconomy(this.economy, data.economy);
-      this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
-      if (this.economy.equipped.car !== prevEq.car) this._featuredPreviewDirty.car = true;
-      if (
-        this.economy.equipped.truck !== prevEq.truck ||
-        this.economy.equipped.trailer !== prevEq.trailer
-      ) {
-        this._featuredPreviewDirty.truck = true;
-      }
-      this._scheduleFeaturedPreviewRefresh();
+    const prevEq = { ...this.economy.equipped };
+    applyServerEconomy(this.economy, data.economy);
+    this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
+    if (data.userChanged || this.economy.equipped.car !== prevEq.car) {
+      this._featuredPreviewDirty.car = true;
+    }
+    if (
+      data.userChanged ||
+      this.economy.equipped.truck !== prevEq.truck ||
+      this.economy.equipped.trailer !== prevEq.trailer
+    ) {
+      this._featuredPreviewDirty.truck = true;
     }
 
+    const nextRecords = {};
     if (data.records && typeof data.records === 'object') {
-      let changed = false;
       for (const [k, serverRec] of Object.entries(data.records)) {
         if (!serverRec || typeof serverRec.bestTime !== 'number') continue;
-        const localRec = this.records[k];
-        const merged = {
-          bestTime: localRec ? Math.min(localRec.bestTime, serverRec.bestTime) : serverRec.bestTime,
-          stars: localRec ? Math.max(localRec.stars || 0, serverRec.stars || 0) : serverRec.stars || 0,
+        nextRecords[k] = {
+          bestTime: serverRec.bestTime,
+          bestPoints: Number(serverRec.bestPoints) || 0,
+          stars: Number(serverRec.stars) || 0,
         };
-        if (!localRec || merged.bestTime !== localRec.bestTime || merged.stars !== localRec.stars) {
-          this.records[k] = merged;
-          changed = true;
-        }
       }
-      if (changed) saveRecords(this.records);
+    }
+    this.records = nextRecords;
+    saveRecords(this.records);
+
+    if (data.userChanged) {
+      this.activeGhost = null;
+      this._closeShopConfirm();
+      this._syncGhostUI();
     }
 
     this._updateMenuUI();
     this._updateLevelHUD();
-    if (!this.activeGhost) {
+    if (!this.dom.shopModal.classList.contains('hidden')) {
+      this._syncShopCardsState();
+    }
+    if (!this.dom.leaderboardModal.classList.contains('hidden')) {
+      this._openLeaderboardModal(this.lbTabMode, this.lbScope);
+    }
+    this._scheduleFeaturedPreviewRefresh();
+
+    if (!this.activeGhost && !this.isFreeRoamSession) {
       const stageKey = this._currentStageKey();
       const frames = await fetchGhostRecording(stageKey);
       if (frames && this._currentStageKey() === stageKey) {
@@ -515,6 +557,12 @@ class ParkItGame {
     const totals = getPlayerTotals();
 
     if (this.dom.featuredCarTitle) this.dom.featuredCarTitle.textContent = carDaily.name;
+    if (this.dom.featuredCarTip) {
+      this.dom.featuredCarTip.textContent =
+        carDaily.parkingRule === 'either'
+          ? 'Tip: Forward or backward parking'
+          : 'Tip: Backward parking';
+    }
     if (this.dom.featuredCarMeta) this.dom.featuredCarMeta.textContent = carDaily.difficulty;
     if (this.dom.featuredCarProgress) {
       this.dom.featuredCarProgress.textContent = this._formatDailyProgressLabel(carProg);
@@ -540,6 +588,12 @@ class ParkItGame {
     }
 
     if (this.dom.featuredTruckTitle) this.dom.featuredTruckTitle.textContent = truckDaily.name;
+    if (this.dom.featuredTruckTip) {
+      this.dom.featuredTruckTip.textContent =
+        truckDaily.parkingRule === 'either'
+          ? 'Tip: Forward or backward parking'
+          : 'Tip: Backward parking';
+    }
     if (this.dom.featuredTruckMeta) this.dom.featuredTruckMeta.textContent = truckDaily.difficulty;
     if (this.dom.featuredTruckProgress) {
       this.dom.featuredTruckProgress.textContent = this._formatDailyProgressLabel(truckProg);
@@ -566,7 +620,7 @@ class ParkItGame {
   }
 
   _ensureFeatured3DPreviews(onlyMode = null) {
-    if (!this.inMenu || this.inMapExplorer) return;
+    if (!this.inMenu || this.inMapExplorer || isDevvitInline()) return;
     const needCar =
       onlyMode === 'car'
         ? true
@@ -678,14 +732,14 @@ class ParkItGame {
   _showMenuHome() {
     this.dom.menuPlayView.classList.add('hidden');
     this.dom.menuModeView.classList.add('hidden');
-    this.dom.menuPracticeTypeView.classList.add('hidden');
+    if (this.dom.menuPracticeTypeView) this.dom.menuPracticeTypeView.classList.add('hidden');
     this.dom.menuHomeView.classList.remove('hidden');
   }
 
   _showMenuPlay() {
     this.dom.menuHomeView.classList.add('hidden');
     this.dom.menuModeView.classList.add('hidden');
-    this.dom.menuPracticeTypeView.classList.add('hidden');
+    if (this.dom.menuPracticeTypeView) this.dom.menuPracticeTypeView.classList.add('hidden');
     this.dom.menuPlayView.classList.remove('hidden');
   }
 
@@ -694,19 +748,20 @@ class ParkItGame {
     this._updateMenuPickerUI();
     this.dom.menuHomeView.classList.add('hidden');
     this.dom.menuPlayView.classList.add('hidden');
-    this.dom.menuPracticeTypeView.classList.add('hidden');
+    if (this.dom.menuPracticeTypeView) this.dom.menuPracticeTypeView.classList.add('hidden');
     this.dom.menuModeView.classList.remove('hidden');
   }
 
-  _showMenuPracticeType(vehicleMode) {
-    this.practiceVehicle = vehicleMode === 'truck' ? 'truck' : 'car';
-    this.dom.menuPracticeVehicleCrumb.textContent = this.practiceVehicle === 'truck' ? 'Truck' : 'Car';
-    this.dom.menuPracticeLotsBtn.textContent =
-      this.practiceVehicle === 'truck' ? 'Freight Docks' : 'Parking Lots';
+  _showMenuPracticeType(vehicle = 'car') {
+    this.menuFlow = 'practice';
+    this.practiceVehicle = vehicle === 'truck' ? 'truck' : 'car';
+    if (this.dom.menuPracticeVehicle) {
+      this.dom.menuPracticeVehicle.textContent = this.practiceVehicle === 'truck' ? 'Truck' : 'Car';
+    }
     this.dom.menuHomeView.classList.add('hidden');
     this.dom.menuPlayView.classList.add('hidden');
     this.dom.menuModeView.classList.add('hidden');
-    this.dom.menuPracticeTypeView.classList.remove('hidden');
+    if (this.dom.menuPracticeTypeView) this.dom.menuPracticeTypeView.classList.remove('hidden');
   }
 
   _updateMenuPickerUI() {
@@ -727,7 +782,10 @@ class ParkItGame {
     }
   }
 
-  startDaily(modeId) {
+  async startDaily(modeId) {
+    if (!this._hydrateDone && this._hydratePromise) {
+      await this._hydratePromise;
+    }
     const mode = modeId === 'truck' ? 'truck' : 'car';
     this.todayKey = getTodayUTCKey();
     const prog = getDailyProgress(mode, this.todayKey);
@@ -752,23 +810,29 @@ class ParkItGame {
     this._loadDailyLevel(mode, false);
   }
 
-  startMode(modeId, levelIdx = 0) {
-    if (this.modeId !== modeId) this.levelsFilter = 'all';
+  startMode(modeId = 'car', index = 0) {
+    const nextMode = modeId === 'truck' ? 'truck' : 'car';
     this.inMenu = false;
+    this.inMapExplorer = false;
+    this.gameScene.setFreeExploreMode(false);
     this.isDailySession = false;
     this.isFreeRoamSession = false;
+    this.modeId = nextMode;
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.add('hidden');
     this.dom.mainMenu.classList.add('hidden');
     this.dom.gameHud.classList.remove('hidden');
-    this.loadLevel(levelIdx, modeId, false);
+    this.loadLevel(index, nextMode, false);
   }
 
   startFreeRoam(modeId = 'car') {
     const nextMode = modeId === 'truck' ? 'truck' : 'car';
-    if (this.modeId !== nextMode) this.levelsFilter = 'all';
     this.inMenu = false;
+    this.inMapExplorer = false;
+    this.gameScene.setFreeExploreMode(false);
     this.isDailySession = false;
     this.isFreeRoamSession = true;
     this.modeId = nextMode;
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.add('hidden');
     this.dom.mainMenu.classList.add('hidden');
     this.dom.gameHud.classList.remove('hidden');
     const frLevel = createFreeRoamLevel(this.modeId);
@@ -901,8 +965,10 @@ class ParkItGame {
     const mode = this._getCurrentMode();
     if (this.isFreeRoamSession) {
       const totalSpots = lv.freeRoamBays?.length || 0;
-      this.dom.modeLabel.textContent = `FREE ROAM · ${mode.id === 'truck' ? 'TRUCK' : 'CAR'}`;
+      this.dom.modeLabel.textContent = `PRACTICE · ${mode.id === 'truck' ? 'TRUCK' : 'CAR'}`;
       this.dom.levelName.textContent = lv.name;
+      if (this.dom.levelChevron) this.dom.levelChevron.classList.remove('hidden');
+      if (this.dom.openLevelsBtn) this.dom.openLevelsBtn.title = 'Switch Practice Level';
       this.dom.difficulty.textContent = 'Open';
       this.dom.difficulty.className = 'level-pill open';
       if (this.dom.parWrap) {
@@ -917,12 +983,16 @@ class ParkItGame {
       return;
     }
 
+    if (this.dom.levelChevron) this.dom.levelChevron.classList.remove('hidden');
+
     if (this.isDailySession) {
       this.dom.modeLabel.textContent = `DAILY ${mode.id === 'truck' ? 'TRUCK' : 'CAR'}`;
       this.dom.levelName.textContent = lv.name;
+      if (this.dom.openLevelsBtn) this.dom.openLevelsBtn.title = 'Leaderboard';
     } else {
-      this.dom.modeLabel.textContent = mode.title;
+      this.dom.modeLabel.textContent = `PRACTICE · ${mode.id === 'truck' ? 'TRUCK' : 'CAR'}`;
       this.dom.levelName.textContent = lv.name;
+      if (this.dom.openLevelsBtn) this.dom.openLevelsBtn.title = 'Select Practice Level';
     }
     this.dom.difficulty.textContent = lv.difficulty;
     this.dom.difficulty.className = `level-pill ${lv.difficulty.toLowerCase()}`;
@@ -1022,8 +1092,8 @@ class ParkItGame {
 
   _isModalOpen() {
     return (
+      (this.dom.levelsModal && !this.dom.levelsModal.classList.contains('hidden')) ||
       !this.dom.settingsModal.classList.contains('hidden') ||
-      !this.dom.levelsModal.classList.contains('hidden') ||
       !this.dom.leaderboardModal.classList.contains('hidden') ||
       !this.dom.shopModal.classList.contains('hidden') ||
       (this.dom.shopConfirmModal && !this.dom.shopConfirmModal.classList.contains('hidden')) ||
@@ -1033,8 +1103,8 @@ class ParkItGame {
 
   _hideAllModals() {
     const shopWasOpen = !this.dom.shopModal.classList.contains('hidden');
+    if (this.dom.levelsModal) this.dom.levelsModal.classList.add('hidden');
     this.dom.settingsModal.classList.add('hidden');
-    this.dom.levelsModal.classList.add('hidden');
     this.dom.leaderboardModal.classList.add('hidden');
     this.dom.shopModal.classList.add('hidden');
     if (this.dom.shopConfirmModal) this.dom.shopConfirmModal.classList.add('hidden');
@@ -1042,6 +1112,107 @@ class ParkItGame {
     this.dom.victoryModal.classList.add('hidden');
     if (this.shopPreview) this.shopPreview.stop();
     if (shopWasOpen) this._scheduleFeaturedPreviewRefresh();
+  }
+
+  _openLevelsModal(modeId = this.modeId) {
+    if (!this.dom.levelsModal || !this.dom.levelsGrid) return;
+    this._hideAllModals();
+    const targetModeId = modeId === 'truck' ? 'truck' : 'car';
+    const mode = MODES[targetModeId];
+    const isTruck = targetModeId === 'truck';
+    if (this.dom.levelsModalTitle) {
+      this.dom.levelsModalTitle.textContent = isTruck ? 'Truck Practice' : 'Car Practice';
+    }
+    if (this.dom.levelsModalSub) {
+      this.dom.levelsModalSub.textContent = isTruck
+        ? `${mode.levels.length} dedicated practice docks plus Harbor Port Free Roam.`
+        : `${mode.levels.length} dedicated practice lots plus Downtown City Free Roam.`;
+    }
+    this.dom.levelsGrid.classList.toggle('cols-2', mode.levels.length <= 4);
+    this.dom.levelsGrid.replaceChildren();
+
+    mode.levels.forEach((lv, idx) => {
+      const rec = this.records[this._recordKey(targetModeId, lv.id)];
+      const isCurrent =
+        !this.inMenu &&
+        !this.isDailySession &&
+        !this.isFreeRoamSession &&
+        this.modeId === targetModeId &&
+        this.levelIndex === idx;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `level-tile${isCurrent ? ' current' : ''}`;
+
+      const top = document.createElement('div');
+      top.className = 'tile-top';
+      const title = document.createElement('span');
+      title.className = 'tile-title';
+      title.textContent = lv.name;
+      const stars = document.createElement('span');
+      stars.className = 'tile-stars';
+      stars.innerHTML = renderStarsSvg(rec?.stars || 0, 14);
+      top.append(title, stars);
+
+      const meta = document.createElement('div');
+      meta.className = 'tile-meta';
+      const diff = document.createElement('span');
+      diff.className = `level-pill ${lv.difficulty.toLowerCase()}`;
+      diff.textContent = lv.difficulty;
+      const target = document.createElement('span');
+      target.className = 'mono';
+      target.textContent = `Target ${lv.parTime}s`;
+      meta.append(diff, target);
+
+      const best = document.createElement('div');
+      best.className = `tile-best mono${rec ? '' : ' unplayed'}`;
+      if (rec) {
+        best.textContent = rec.bestPoints
+          ? `Best ${rec.bestPoints} pts · ${formatTime(rec.bestTime)}`
+          : `Best ${formatTime(rec.bestTime)}`;
+      } else {
+        best.textContent = 'Not played yet';
+      }
+
+      btn.append(top, meta, best);
+      btn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.startMode(targetModeId, idx);
+      });
+      this.dom.levelsGrid.appendChild(btn);
+    });
+
+    const frBtn = document.createElement('button');
+    frBtn.type = 'button';
+    const isCurrentFr = !this.inMenu && this.isFreeRoamSession && this.modeId === targetModeId;
+    frBtn.className = `level-tile freeroam-tile${isCurrentFr ? ' current' : ''}`;
+
+    const frTop = document.createElement('div');
+    frTop.className = 'tile-top';
+    const frTitle = document.createElement('span');
+    frTitle.className = 'tile-title';
+    frTitle.textContent = isTruck ? 'Harbor Port · Free Roam' : 'Downtown City · Free Roam';
+    const frPill = document.createElement('span');
+    frPill.className = 'level-pill open';
+    frPill.textContent = 'Open';
+    frTop.append(frTitle, frPill);
+
+    const frMeta = document.createElement('div');
+    frMeta.className = 'tile-meta';
+    const frDesc = document.createElement('span');
+    frDesc.textContent = isTruck
+      ? 'Cruise the container port and park across 6 freight bays.'
+      : 'Drive freely around downtown and park in 6 city spots.';
+    frMeta.appendChild(frDesc);
+
+    frBtn.append(frTop, frMeta);
+    frBtn.addEventListener('click', () => {
+      this.sound.unlock();
+      this.startFreeRoam(targetModeId);
+    });
+    this.dom.levelsGrid.appendChild(frBtn);
+
+    this.dom.levelsModal.classList.remove('hidden');
   }
 
   _openSettingsModal() {
@@ -1307,6 +1478,37 @@ class ParkItGame {
     }
   }
 
+  _createLeaderboardRowEl(rankNum, username, metaText, valueText, isPlayer) {
+    const row = document.createElement('div');
+    row.className = `lb-row${isPlayer ? ' is-me' : ''}`;
+
+    const left = document.createElement('div');
+    left.className = 'lb-left';
+    const rankEl = document.createElement('span');
+    rankEl.className = 'lb-rank';
+    rankEl.textContent = `#${rankNum}`;
+    const userEl = document.createElement('span');
+    userEl.className = 'lb-user';
+    userEl.textContent = String(username || 'u/Guest');
+    left.appendChild(rankEl);
+    left.appendChild(userEl);
+
+    const right = document.createElement('div');
+    right.className = 'lb-right';
+    const metaEl = document.createElement('span');
+    metaEl.className = 'lb-meta';
+    metaEl.textContent = metaText;
+    const valEl = document.createElement('span');
+    valEl.className = 'lb-time';
+    valEl.textContent = valueText;
+    right.appendChild(metaEl);
+    right.appendChild(valEl);
+
+    row.appendChild(left);
+    row.appendChild(right);
+    return row;
+  }
+
   _renderLeaderboardRows(board, scope = this.lbScope) {
     this.dom.lbList.innerHTML = '';
     if (!Array.isArray(board) || board.length === 0) {
@@ -1320,33 +1522,28 @@ class ParkItGame {
       return;
     }
     board.forEach((entry, i) => {
-      const row = document.createElement('div');
-      row.className = `lb-row${entry.isPlayer ? ' is-me' : ''}`;
       if (scope === 'total') {
         const days = entry.daysPlayed || 1;
-        row.innerHTML = `
-          <div class="lb-left">
-            <span class="lb-rank">#${i + 1}</span>
-            <span class="lb-user">${entry.username}</span>
-          </div>
-          <div class="lb-right">
-            <span class="lb-meta">${days} ${days === 1 ? 'daily' : 'dailies'}</span>
-            <span class="lb-time">${(entry.totalPoints || 0).toLocaleString()} pts</span>
-          </div>
-        `;
+        this.dom.lbList.appendChild(
+          this._createLeaderboardRowEl(
+            i + 1,
+            entry.username,
+            `${days} ${days === 1 ? 'daily' : 'dailies'}`,
+            `${(entry.totalPoints || 0).toLocaleString()} pts`,
+            entry.isPlayer
+          )
+        );
       } else {
-        row.innerHTML = `
-          <div class="lb-left">
-            <span class="lb-rank">#${i + 1}</span>
-            <span class="lb-user">${entry.username}</span>
-          </div>
-          <div class="lb-right">
-            <span class="lb-meta">${formatTime(entry.totalTime)} · ${entry.alignPct}%</span>
-            <span class="lb-time">${(entry.points || 0).toLocaleString()} pts</span>
-          </div>
-        `;
+        this.dom.lbList.appendChild(
+          this._createLeaderboardRowEl(
+            i + 1,
+            entry.username,
+            `${formatTime(entry.totalTime)} · ${entry.alignPct}%`,
+            `${(entry.points || 0).toLocaleString()} pts`,
+            entry.isPlayer
+          )
+        );
       }
-      this.dom.lbList.appendChild(row);
     });
   }
 
@@ -1355,10 +1552,16 @@ class ParkItGame {
     this.lbTabMode = modeId === 'truck' ? 'truck' : 'car';
     this.lbScope = scope === 'total' ? 'total' : 'daily';
 
+    this.dom.lbScopeSlider?.setAttribute('data-active', this.lbScope);
+    this.dom.lbVehicleSlider?.setAttribute('data-active', this.lbTabMode);
     this.dom.lbScopeDaily?.classList.toggle('active', this.lbScope === 'daily');
+    this.dom.lbScopeDaily?.setAttribute('aria-selected', String(this.lbScope === 'daily'));
     this.dom.lbScopeTotal?.classList.toggle('active', this.lbScope === 'total');
+    this.dom.lbScopeTotal?.setAttribute('aria-selected', String(this.lbScope === 'total'));
     this.dom.lbTabCar.classList.toggle('active', this.lbTabMode === 'car');
+    this.dom.lbTabCar.setAttribute('aria-selected', String(this.lbTabMode === 'car'));
     this.dom.lbTabTruck.classList.toggle('active', this.lbTabMode === 'truck');
+    this.dom.lbTabTruck.setAttribute('aria-selected', String(this.lbTabMode === 'truck'));
 
     const requestedMode = this.lbTabMode;
     const requestedScope = this.lbScope;
@@ -1427,130 +1630,85 @@ class ParkItGame {
     }
   }
 
-  _openLevelsModal(filter = this.levelsFilter || 'all') {
-    if (this.isDailySession) {
-      this._openLeaderboardModal(this.modeId);
+  _renderVictoryMiniBoard(board, rank, streakCount) {
+    if (!Array.isArray(board) || board.length === 0) {
+      this.dom.victoryLb.classList.add('hidden');
       return;
     }
-    this._hideAllModals();
-    this.levelsFilter = filter;
-
-    const isTruck = this.modeId === 'truck';
-    const mode = this._getCurrentMode();
-    this.dom.levelsModalTitle.textContent = isTruck ? 'Select Truck Level' : 'Select Car Level';
-    if (this.dom.levelsModalSub) {
-      this.dom.levelsModalSub.textContent = `${mode.levels.length} levels`;
-    }
-    if (this.dom.levelsFilterBar) {
-      this.dom.levelsFilterBar.querySelectorAll('.levels-filter-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.filter === this.levelsFilter);
-      });
-    }
-    this.dom.levelsGrid.innerHTML = '';
-
-    if (this.levelsFilter === 'all') {
-      const frTile = document.createElement('button');
-      frTile.className = `level-tile freeroam-tile${this.isFreeRoamSession ? ' current' : ''}`;
-      const frTitle = isTruck ? 'Free Roam · Harbor Port' : 'Free Roam · Downtown City';
-      const frCount = isTruck ? '6 Port Bays' : '8 City Spots';
-      const frSub = this.isFreeRoamSession
-        ? 'Current Map'
-        : isTruck
-          ? 'Open Port & Warehouse Yard'
-          : 'Open City Playground';
-      frTile.innerHTML = `
-        <div class="tile-top">
-          <span class="tile-title">${frTitle}</span>
-        </div>
-        <div class="tile-meta">
-          <span>Open</span>
-          <span>${frCount}</span>
-        </div>
-        <div class="tile-best">${frSub}</div>
-      `;
-      frTile.addEventListener('click', () => this.startFreeRoam(this.modeId));
-      this.dom.levelsGrid.appendChild(frTile);
-    }
-
-    let activeTileEl = null;
-    mode.levels.forEach((lv, idx) => {
-      if (this.levelsFilter !== 'all' && lv.difficulty !== this.levelsFilter) return;
-      const rec = this.records[this._recordKey(this.modeId, lv.id)];
-      const stars = rec ? rec.stars : 0;
-      const starHtml = renderStarsSvg(stars, 15);
-      const isCurrent = !this.isFreeRoamSession && idx === this.levelIndex;
-
-      const tile = document.createElement('button');
-      tile.className = `level-tile${isCurrent ? ' current' : ''}`;
-      tile.innerHTML = `
-        <div class="tile-top">
-          <span class="tile-title">${lv.name}</span>
-          <span class="tile-stars">${starHtml}</span>
-        </div>
-        <div class="tile-meta">
-          <span>${lv.difficulty}</span>
-        </div>
-        ${
-          rec
-            ? `<div class="tile-best">Best ${formatTime(rec.bestTime)}</div>`
-            : `<div class="tile-best unplayed">Unplayed</div>`
-        }
-      `;
-      tile.addEventListener('click', () => this.startMode(this.modeId, idx));
-      this.dom.levelsGrid.appendChild(tile);
-      if (isCurrent) activeTileEl = tile;
+    this.dom.victoryLb.classList.remove('hidden');
+    this.dom.victoryLbRank.textContent = rank ? `Rank #${rank}` : 'Daily Board';
+    this.dom.victoryLbStreak.textContent = `${streakCount}d Streak`;
+    this.dom.victoryLbRows.innerHTML = '';
+    board.slice(0, 5).forEach((entry, idx) => {
+      this.dom.victoryLbRows.appendChild(
+        this._createLeaderboardRowEl(
+          idx + 1,
+          entry.username,
+          formatTime(entry.totalTime),
+          `${(entry.points || 0).toLocaleString()} pts`,
+          entry.isPlayer
+        )
+      );
     });
-
-    this.dom.levelsModal.classList.remove('hidden');
-    if (activeTileEl) {
-      requestAnimationFrame(() => activeTileEl.scrollIntoView({ block: 'nearest' }));
-    }
   }
 
-  async _showVictory(alignPct) {
+  _showVictory(alignPct) {
     this.completed = true;
     this.timerRunning = false;
+    this._victoryRunToken = (this._victoryRunToken || 0) + 1;
+    const runToken = this._victoryRunToken;
     this.sound.playVictory();
 
     this._pushGhostFrame(this.elapsed);
 
     const lv = this.level;
     const mode = this._getCurrentMode();
+    const isDailyRun = this.isDailySession;
+    const runModeId = this.modeId;
+    const runDateKey = this.todayKey;
     const rawTime = Number(this.elapsed.toFixed(2));
     const totalTime = Number((rawTime + this.penaltySec).toFixed(2));
     const stars = computeStars(lv, totalTime, this.bumps);
     const isBullseye = alignPct >= 92;
 
-    let pointsBreakdown = calculateLevelPoints({
+    const pointsBreakdown = calculateLevelPoints({
       totalTime,
       parTime: lv.parTime,
       alignPct,
       bumps: this.bumps,
     });
-    let points = pointsBreakdown.total;
+    const points = pointsBreakdown.total;
+    const reward = calculateCoinReward({
+      totalTime,
+      parTime: lv.parTime,
+      bumps: this.bumps,
+      alignPct,
+      isDaily: isDailyRun,
+      isTruck: Boolean(lv.isTruck),
+    });
+    const newWallet = awardCoins(this.economy, reward.total);
+
     let bestPoints = points;
     let attemptsUsed = 0;
     let attemptsRemaining = MAX_DAILY_ATTEMPTS;
-
-    let reward = calculateCoinReward({
-      totalTime,
-      parTime: lv.parTime,
-      bumps: this.bumps,
-      alignPct,
-      isDaily: this.isDailySession,
-      isTruck: Boolean(lv.isTruck),
-    });
-    let newWallet = awardCoins(this.economy, reward.total);
-
     let rank = null;
-    let streakCount = getStreakState(this.todayKey).count;
+    let streakCount = getStreakState(runDateKey).count;
     let isNewBestTime = false;
     let board = null;
+    let submitPromise = null;
 
-    if (this.isDailySession) {
-      const res = await submitDailyRun({
-        modeId: this.modeId,
-        dateKey: this.todayKey,
+    if (isDailyRun) {
+      const prevDaily = getDailyProgress(runModeId, runDateKey);
+      const prevBestPts = prevDaily.bestPoints || 0;
+      const prevBestTime = typeof prevDaily.totalTime === 'number' ? prevDaily.totalTime : Infinity;
+      isNewBestTime =
+        prevBestPts === 0 ||
+        points > prevBestPts ||
+        (points === prevBestPts && totalTime < prevBestTime);
+
+      submitPromise = submitDailyRun({
+        modeId: runModeId,
+        dateKey: runDateKey,
         totalTime,
         rawTime,
         penaltySec: this.penaltySec,
@@ -1560,22 +1718,16 @@ class ParkItGame {
         parTime: lv.parTime,
         ghostFrames: this.recordingFrames,
       });
-      points = res.points ?? points;
-      if (res.pointsBreakdown) pointsBreakdown = res.pointsBreakdown;
-      bestPoints = res.bestPoints ?? points;
-      attemptsUsed = res.attemptsUsed ?? 1;
-      attemptsRemaining = res.attemptsRemaining ?? Math.max(0, MAX_DAILY_ATTEMPTS - attemptsUsed);
-      rank = res.rank;
-      streakCount = res.streak;
-      board = res.board;
-      isNewBestTime = res.isNewBest;
-      if (res.synced && res.economy) {
-        applyServerEconomy(this.economy, res.economy);
-        newWallet = this.economy.coins;
-        if (res.reward) reward = res.reward;
-      }
+
+      const localProg = getDailyProgress(runModeId, runDateKey);
+      bestPoints = localProg.bestPoints || points;
+      attemptsUsed = localProg.attemptsUsed || 1;
+      attemptsRemaining = Math.max(0, MAX_DAILY_ATTEMPTS - attemptsUsed);
+      streakCount = getStreakState(runDateKey).count;
+      board = getDailyLeaderboard(runModeId, lv.parTime, runDateKey);
+      rank = board.findIndex((e) => e.isPlayer) + 1 || 1;
     } else {
-      const key = this._recordKey(this.modeId, lv.id);
+      const key = this._recordKey(runModeId, lv.id);
       const prev = this.records[key];
       const prevPts = Number(prev?.bestPoints) || 0;
       isNewBestTime = !prev || points > prevPts || (points === prevPts && totalTime < prev.bestTime);
@@ -1590,8 +1742,8 @@ class ParkItGame {
         saveGhostRecording(key, this.recordingFrames);
       }
 
-      const srv = await submitPracticeRun({
-        modeId: this.modeId,
+      submitPromise = submitPracticeRun({
+        modeId: runModeId,
         levelId: lv.id,
         rawTime,
         totalTime,
@@ -1600,34 +1752,24 @@ class ParkItGame {
         stars,
         ghostFrames: isNewBestTime ? this.recordingFrames : undefined,
       });
-      if (srv?.synced) {
-        if (srv.economy) {
-          applyServerEconomy(this.economy, srv.economy);
-          newWallet = this.economy.coins;
-        }
-        if (srv.reward) reward = srv.reward;
-        if (srv.points) points = srv.points;
-        if (srv.pointsBreakdown) pointsBreakdown = srv.pointsBreakdown;
-        if (srv.record) {
-          this.records[key] = srv.record;
-          bestPoints = Math.max(bestPoints, Number(srv.record.bestPoints) || 0);
-          saveRecords(this.records);
-        }
-      }
     }
 
     if (this.dom.vPointsEarned) {
-      this.dom.vPointsEarned.textContent = `${points.toLocaleString()} PTS`;
-      if (this.isDailySession) {
+      this.dom.vPointsEarned.textContent = points.toLocaleString();
+      if (isDailyRun) {
         this.dom.vPointsMeta.textContent = `Attempt ${attemptsUsed}/${MAX_DAILY_ATTEMPTS} · Best ${bestPoints.toLocaleString()} pts`;
       } else {
         this.dom.vPointsMeta.textContent = `Best: ${bestPoints.toLocaleString()} pts`;
       }
-      const bumpPtsStr =
-        pointsBreakdown.cleanPts >= 0
-          ? `No Bumps +${pointsBreakdown.cleanPts}`
-          : `Bumps ${pointsBreakdown.cleanPts}`;
-      this.dom.vPointsBreakdown.textContent = `Finish ${pointsBreakdown.base} · Time +${pointsBreakdown.speedPts} · Parking +${pointsBreakdown.qualityPts} · ${bumpPtsStr}`;
+      if (this.dom.vPtsBase) this.dom.vPtsBase.textContent = `+${pointsBreakdown.base}`;
+      if (this.dom.vPtsSpeed) this.dom.vPtsSpeed.textContent = `+${pointsBreakdown.speedPts}`;
+      if (this.dom.vPtsQuality) this.dom.vPtsQuality.textContent = `+${pointsBreakdown.qualityPts}`;
+      if (this.dom.vPtsClean) {
+        const cleanVal = pointsBreakdown.cleanPts;
+        this.dom.vPtsClean.textContent = cleanVal >= 0 ? `+${cleanVal}` : `${cleanVal}`;
+        this.dom.vPtsClean.classList.toggle('is-bonus', cleanVal > 0);
+        this.dom.vPtsClean.classList.toggle('is-penalty', cleanVal < 0);
+      }
     }
 
     if (this.dom.vCoinsEarned) {
@@ -1641,50 +1783,27 @@ class ParkItGame {
     this.dom.victoryStars.innerHTML = renderStarsSvg(stars, 34);
     this.dom.victoryTitle.textContent =
       stars === 3 ? 'Flawless Park' : stars === 2 ? 'Clean Park' : 'Parked';
-    this.dom.victorySub.textContent = this.isDailySession
+    this.dom.victorySub.textContent = isDailyRun
       ? `${lv.name} · ${lv.theme?.name || 'Daily'}`
       : lv.name;
 
     const badges = [];
-    if (totalTime <= lv.parTime) badges.push('<span class="vbadge gold">Beat Target Time</span>');
-    if (isBullseye) badges.push('<span class="vbadge gold">Perfect Park</span>');
+    if (rawTime <= lv.parTime) badges.push('<span class="vbadge gold">Beat Target Time</span>');
+    if (isBullseye) badges.push('<span class="vbadge gold">Perfect Alignment</span>');
     if (this.bumps === 0) badges.push('<span class="vbadge">No Bumps</span>');
     if (isNewBestTime) badges.push('<span class="vbadge">New Best</span>');
     this.dom.victoryBadges.innerHTML = badges.join('');
 
-    this.dom.vTime.textContent = formatTime(totalTime);
-    this.dom.vTimePar.textContent =
-      this.penaltySec > 0 ? `+${this.penaltySec}s from bumps` : `Target ${lv.parTime}s`;
+    this.dom.vTime.textContent = formatTime(rawTime);
+    this.dom.vTimePar.textContent = `Target ${lv.parTime}s`;
     this.dom.vAlign.textContent = `${alignPct}%`;
     this.dom.vAlignNote.textContent = isBullseye ? 'Perfect' : alignPct >= 82 ? 'Good' : 'Pass';
     this.dom.vBumps.textContent = String(this.bumps);
     this.dom.vBumpsNote.textContent =
-      this.bumps === 0 ? 'No penalty' : `+${this.penaltySec}s penalty`;
+      this.bumps === 0 ? 'Clean bonus' : `${this.bumps === 1 ? '1 hit' : `${this.bumps} hits`}`;
 
-    if (this.isDailySession) {
-      if (board) {
-        this.dom.victoryLb.classList.remove('hidden');
-        this.dom.victoryLbRank.textContent = `Rank #${rank}`;
-        this.dom.victoryLbStreak.textContent = `${streakCount}d Streak`;
-        this.dom.victoryLbRows.innerHTML = '';
-        board.slice(0, 5).forEach((entry, idx) => {
-          const r = document.createElement('div');
-          r.className = `lb-row${entry.isPlayer ? ' is-me' : ''}`;
-          r.innerHTML = `
-            <div class="lb-left">
-              <span class="lb-rank">#${idx + 1}</span>
-              <span class="lb-user">${entry.username}</span>
-            </div>
-            <div class="lb-right">
-              <span class="lb-meta">${formatTime(entry.totalTime)}</span>
-              <span class="lb-time">${(entry.points || 0).toLocaleString()} pts</span>
-            </div>
-          `;
-          this.dom.victoryLbRows.appendChild(r);
-        });
-      } else {
-        this.dom.victoryLb.classList.add('hidden');
-      }
+    if (isDailyRun) {
+      this._renderVictoryMiniBoard(board, rank, streakCount);
       this.dom.btnVictoryNext.classList.add('hidden');
       if (this.dom.btnVictoryRetry) {
         if (attemptsRemaining <= 0) {
@@ -1702,27 +1821,70 @@ class ParkItGame {
         this.dom.btnVictoryRetry.textContent = 'Retry';
       }
       const hasNext = this.levelIndex < mode.levels.length - 1;
-      const unit = this.modeId === 'truck' ? 'Dock' : 'Lot';
+      const unit = runModeId === 'truck' ? 'Dock' : 'Lot';
       this.dom.btnVictoryNext.textContent = hasNext ? `Next ${unit}` : `Replay ${unit} 1`;
     }
 
+    this.lastSharePayload = {
+      isDaily: isDailyRun,
+      modeId: runModeId,
+      dateKey: runDateKey,
+      levelId: lv.id,
+    };
     this.lastShareText = buildShareScorecard({
-      modeId: this.modeId,
+      modeId: runModeId,
       levelName: lv.name,
-      isDaily: this.isDailySession,
-      dateKey: this.todayKey,
+      isDaily: isDailyRun,
+      dateKey: runDateKey,
       points,
-      attemptsUsed: this.isDailySession ? attemptsUsed : undefined,
-      totalTime,
-      bumps: this.bumps,
-      alignPct,
-      stars,
-      rank,
-      streak: streakCount,
+      pointsBreakdown,
     });
 
     this.dom.parkStatus.classList.add('hidden');
     this.dom.victoryModal.classList.remove('hidden');
+
+    if (submitPromise) {
+      submitPromise.then((res) => {
+        if (!res?.synced) return;
+        if (res.economy) {
+          applyServerEconomy(this.economy, res.economy);
+        }
+        if (!isDailyRun && res.record) {
+          const key = this._recordKey(runModeId, lv.id);
+          this.records[key] = res.record;
+          saveRecords(this.records);
+        }
+        this._updateLevelHUD();
+        this._updateMenuUI();
+
+        if (this._victoryRunToken !== runToken || this.dom.victoryModal.classList.contains('hidden')) {
+          return;
+        }
+        if (this.dom.vCoinsWallet) {
+          this.dom.vCoinsWallet.textContent = `Balance: ${this.economy.coins.toLocaleString()}`;
+        }
+        if (res.reward && this.dom.vCoinsEarned) {
+          this.dom.vCoinsEarned.textContent = `+${res.reward.total} COINS`;
+        }
+        if (isDailyRun) {
+          const srvUsed = res.attemptsUsed ?? attemptsUsed;
+          const srvRem = res.attemptsRemaining ?? Math.max(0, MAX_DAILY_ATTEMPTS - srvUsed);
+          const srvBest = res.bestPoints ?? bestPoints;
+          if (this.dom.vPointsMeta) {
+            this.dom.vPointsMeta.textContent = `Attempt ${srvUsed}/${MAX_DAILY_ATTEMPTS} · Best ${srvBest.toLocaleString()} pts`;
+          }
+          this._renderVictoryMiniBoard(res.board || board, res.rank ?? rank, res.streak ?? streakCount);
+          if (this.dom.btnVictoryRetry) {
+            if (srvRem <= 0) {
+              this.dom.btnVictoryRetry.classList.add('hidden');
+            } else {
+              this.dom.btnVictoryRetry.classList.remove('hidden');
+              this.dom.btnVictoryRetry.textContent = `Retry (${srvRem} left)`;
+            }
+          }
+        }
+      });
+    }
   }
 
   _pushGhostFrame(t) {
@@ -1784,6 +1946,7 @@ class ParkItGame {
           el.classList.contains('seg-btn') ||
           el.classList.contains('shop-tab') ||
           el.classList.contains('lb-tab') ||
+          el.classList.contains('lb-slider-btn') ||
           el.classList.contains('explorer-tab') ||
           el.classList.contains('levels-filter-btn')
         ) {
@@ -1855,27 +2018,36 @@ class ParkItGame {
         this._showMenuPracticeType('truck');
       }
     });
-    document.getElementById('menu-practice-lots-btn').addEventListener('click', () => {
+    document.getElementById('menu-practice-lots-btn')?.addEventListener('click', (e) => {
       this.sound.unlock();
-      this.startMode(this.practiceVehicle, 0);
+      if (tryExpandOnUserAction(e, { action: 'practice_levels', modeId: this.practiceVehicle })) return;
+      this._openLevelsModal(this.practiceVehicle);
     });
-    document.getElementById('menu-practice-freeroam-btn').addEventListener('click', () => {
+    document.getElementById('menu-practice-freeroam-btn')?.addEventListener('click', (e) => {
       this.sound.unlock();
+      if (tryExpandOnUserAction(e, { action: 'freeroam', modeId: this.practiceVehicle })) return;
       this.startFreeRoam(this.practiceVehicle);
     });
-    document.getElementById('menu-shop-btn').addEventListener('click', () => {
+    document.getElementById('close-levels-btn')?.addEventListener('click', () => this._hideAllModals());
+    document.getElementById('menu-shop-btn').addEventListener('click', (e) => {
       this.sound.unlock();
-      this._openShopModal(this.modeId === 'truck' ? 'truck' : 'car');
+      const tab = this.modeId === 'truck' ? 'truck' : 'car';
+      if (tryExpandOnUserAction(e, { action: 'shop', tab })) return;
+      this._openShopModal(tab);
     });
-    document.getElementById('menu-settings-btn').addEventListener('click', () => {
+    document.getElementById('menu-settings-btn').addEventListener('click', (e) => {
+      if (tryExpandOnUserAction(e, { action: 'settings' })) return;
       this._openSettingsModal();
     });
-    document.getElementById('menu-leaderboard-btn').addEventListener('click', () => {
+    document.getElementById('menu-leaderboard-btn').addEventListener('click', (e) => {
+      if (tryExpandOnUserAction(e, { action: 'leaderboard', modeId: 'car', scope: 'daily' })) return;
       this._openLeaderboardModal('car');
     });
 
     if (this.dom.menuScrollFeaturedBtn && this.dom.menuFeaturedDaily) {
-      this.dom.menuScrollFeaturedBtn.addEventListener('click', () => {
+      this.dom.menuScrollFeaturedBtn.addEventListener('click', (e) => {
+        this.sound.unlock();
+        if (tryExpandOnUserAction(e, { action: 'daily_challenges' })) return;
         this.dom.menuFeaturedDaily.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
@@ -1950,12 +2122,6 @@ class ParkItGame {
       if (e.target === this.dom.shopConfirmModal) this._closeShopConfirm();
     });
 
-    this.dom.levelsFilterBar?.querySelectorAll('.levels-filter-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this._openLevelsModal(btn.dataset.filter || 'all');
-      });
-    });
-
     document.getElementById('close-lb-btn').addEventListener('click', () => this._hideAllModals());
     this.dom.lbScopeDaily?.addEventListener('click', () => this._openLeaderboardModal(this.lbTabMode, 'daily'));
     this.dom.lbScopeTotal?.addEventListener('click', () => this._openLeaderboardModal(this.lbTabMode, 'total'));
@@ -1980,9 +2146,8 @@ class ParkItGame {
           this._closeShopConfirm();
         } else if (this._isModalOpen()) this._hideAllModals();
         else if (this.inMapExplorer) this._closeMapExplorer(true);
-        else if (this.inMenu && !this.dom.menuPracticeTypeView.classList.contains('hidden')) {
-          this._showMenuModePicker('practice');
-        } else if (this.inMenu && !this.dom.menuModeView.classList.contains('hidden')) this._showMenuPlay();
+        else if (this.inMenu && this.dom.menuPracticeTypeView && !this.dom.menuPracticeTypeView.classList.contains('hidden')) this._showMenuModePicker('practice');
+        else if (this.inMenu && !this.dom.menuModeView.classList.contains('hidden')) this._showMenuPlay();
         else if (this.inMenu && !this.dom.menuPlayView.classList.contains('hidden')) this._showMenuHome();
         else if (!this.inMenu) this._openSettingsModal();
         return;
@@ -2026,6 +2191,7 @@ class ParkItGame {
     });
 
     window.addEventListener('blur', () => this._resetAllInputs());
+    window.addEventListener('resize', () => this._syncSettingsControlsForDevice());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this._resetAllInputs();
     });
@@ -2232,18 +2398,46 @@ class ParkItGame {
     canvas.addEventListener('pointercancel', endCanvasPointer);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    const focusGameWindow = () => {
+      if (!this.inMenu || this.inMapExplorer) {
+        try {
+          window.focus();
+        } catch {
+        }
+      }
+    };
+    const preventInlineTouchScroll = (e) => {
+      if (isDevvitInline()) return;
+      if ((!this.inMenu || this.inMapExplorer) && !this._isModalOpen()) {
+        e.preventDefault();
+      }
+    };
+    this.container.addEventListener('pointerdown', focusGameWindow);
+    this.dom.gameHud.addEventListener('pointerdown', focusGameWindow);
+    this.container.addEventListener('touchmove', preventInlineTouchScroll, { passive: false });
+    this.dom.gameHud.addEventListener('touchmove', preventInlineTouchScroll, { passive: false });
+
     canvas.addEventListener(
       'wheel',
       (e) => {
-        if (this.inMenu && !this.inMapExplorer) return;
+        if (isDevvitInline() || (this.inMenu && !this.inMapExplorer)) return;
         e.preventDefault();
         this.gameScene.zoomBy(Math.sign(e.deltaY) * 2.4);
       },
       { passive: false }
     );
 
-    document.getElementById('open-levels-btn').addEventListener('click', () => this._openLevelsModal());
-    document.getElementById('close-levels-btn').addEventListener('click', () => this._hideAllModals());
+    document.getElementById('open-levels-btn').addEventListener('click', () => {
+      if (this.isDailySession) this._openLeaderboardModal(this.modeId);
+      else this._openLevelsModal(this.modeId);
+    });
+    document.getElementById('open-levels-btn').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (this.isDailySession) this._openLeaderboardModal(this.modeId);
+        else this._openLevelsModal(this.modeId);
+      }
+    });
     document.getElementById('btn-options').addEventListener('click', () => this._openSettingsModal());
     document.getElementById('btn-restart').addEventListener('click', () => this._restartCurrent());
     document.getElementById('btn-camera-reset').addEventListener('click', () => {
@@ -2262,17 +2456,19 @@ class ParkItGame {
     });
 
     document.getElementById('btn-victory-share').addEventListener('click', async () => {
-      const res = await shareScorecard(this.lastShareText);
+      const res = await shareScorecard(this.lastShareText, this.lastSharePayload);
       if (res.ok) {
         this._showToast(res.method === 'reddit' ? 'Score posted' : 'Score copied');
+      } else if (res.method === 'rate_limited') {
+        this._showToast(res.error || 'Wait a minute before sharing again');
       } else {
         this._showToast('Copy failed');
       }
     });
 
     [
-      this.dom.settingsModal,
       this.dom.levelsModal,
+      this.dom.settingsModal,
       this.dom.leaderboardModal,
       this.dom.shopModal,
     ].forEach((m) => {
@@ -2354,10 +2550,23 @@ class ParkItGame {
     this._setMuted(!this.sound.muted);
   }
 
+  _syncSettingsControlsForDevice() {
+    if (!this.dom.controlsGridDesktop || !this.dom.controlsGridMobile) return;
+    const isTouch =
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth <= 600;
+    this.dom.controlsGridDesktop.classList.toggle('hidden', isTouch);
+    this.dom.controlsGridMobile.classList.toggle('hidden', !isTouch);
+    if (this.dom.settingsControlsLabel) {
+      this.dom.settingsControlsLabel.textContent = isTouch ? 'TOUCH CONTROLS' : 'KEYBOARD CONTROLS';
+    }
+  }
+
   _syncSettingsUI() {
     const isArrows = this.controlMode === 'arrows';
     this.dom.cockpitCard.classList.toggle('hidden', isArrows);
     this.dom.arrowsCard.classList.toggle('hidden', !isArrows);
+    this._syncSettingsControlsForDevice();
 
     if (this.dom.optCtrlWheel) {
       this.dom.optCtrlWheel.classList.toggle('active', !isArrows);
