@@ -1,7 +1,7 @@
 {
-  "name": "parkit",
+  "name": "project-parkit",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,11 +13,12 @@
     "devvit:playtest": "npx devvit playtest"
   },
   "dependencies": {
-    "@devvit/web": "^0.15.6",
+    "@devvit/web": "0.15.7",
     "express": "^5.3.0",
     "three": "^0.172.0"
   },
   "devDependencies": {
     "vite": "^6.1.0"
-  }
+  },
+  "license": "BSD-3-Clause"
 }

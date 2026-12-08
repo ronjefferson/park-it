@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "parkit-game",
+  "name": "project-parkit",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -37,5 +37,8 @@
   },
   "scripts": {
     "build": "npm run build"
+  },
+  "dev": {
+    "subreddit": "project_parkit_dev"
   }
 }

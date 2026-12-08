@@ -4,100 +4,157 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>ParkIt — 3D Precision Parking</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="canvas-container" aria-label="ParkIt 3D Parking Game Canvas"></div>
 
-    <!-- Main Menu Overlay -->
     <div id="main-menu" class="menu-overlay">
+      <button class="icon-btn menu-expand-btn" id="menu-expand-btn" type="button" title="Expand / Fullscreen" aria-label="Expand Fullscreen">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" aria-hidden="true">
+          <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+        </svg>
+      </button>
       <div class="menu-shell">
-        <div class="menu-hero">
-          <div class="menu-logo" aria-label="ParkIt">
-            <span class="menu-logo-sign" aria-hidden="true">
-              <span class="menu-logo-sign-inner">P</span>
-            </span>
-            <span class="menu-logo-text">arkIt</span>
-          </div>
-          <p class="menu-tagline">Fast, clean 3D parking.</p>
-        </div>
+        <div class="menu-above-fold">
+          <div class="menu-primary-col">
+            <div class="menu-hero">
+              <div class="menu-logo" aria-label="ParkIt">
+                <span class="menu-logo-sign" aria-hidden="true">
+                  <span class="menu-logo-sign-inner">P</span>
+                </span>
+                <span class="menu-logo-text">arkIt</span>
+              </div>
+            </div>
 
-        <!-- Compact Daily Status Bar -->
-        <div class="menu-status-bar">
-          <div class="status-group">
-            <span class="daily-pill" id="menu-daily-badge">DAILY #1</span>
-            <span class="daily-theme-pill" id="menu-daily-theme">Morning Sun</span>
-          </div>
-          <div class="status-group">
-            <span class="coins-pill mono" id="menu-coins-pill" title="Coins">0 COINS</span>
-            <span class="streak-pill" id="menu-streak-pill">0d Streak</span>
-            <span class="countdown-pill mono" id="menu-countdown">12:00:00</span>
-          </div>
-        </div>
+            <div class="menu-home-view" id="menu-home-view">
+              <button class="menu-btn menu-btn-hero" id="menu-play-btn" type="button">Play</button>
 
-        <!-- Step 1: Primary 5-Button Main Menu -->
-        <div class="menu-home-view" id="menu-home-view">
-          <button class="menu-btn-hero" id="menu-play-btn" type="button">
-            <span>Play</span>
-            <span class="menu-btn-sub">Daily Challenge</span>
+              <div class="menu-secondary-grid">
+                <button class="menu-btn menu-btn-gold" id="menu-shop-btn" type="button">Shop</button>
+                <button class="menu-btn" id="menu-leaderboard-btn" type="button">Leaderboard</button>
+                <button class="menu-btn" id="menu-settings-btn" type="button">Settings</button>
+              </div>
+            </div>
+
+            <div class="menu-play-view hidden" id="menu-play-view">
+              <nav class="menu-breadcrumbs" aria-label="Menu navigation">
+                <button class="crumb-link" type="button" data-crumb="home">Home</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <span class="crumb-current">Play</span>
+              </nav>
+
+              <div class="menu-play-list">
+                <button class="menu-btn menu-btn-hero" id="menu-daily-btn" type="button">Daily Challenge</button>
+                <button class="menu-btn menu-btn-sky" id="menu-practice-btn" type="button">Practice</button>
+              </div>
+            </div>
+
+            <div class="menu-mode-view hidden" id="menu-mode-view">
+              <nav class="menu-breadcrumbs" id="menu-mode-breadcrumbs" aria-label="Menu navigation">
+                <button class="crumb-link" type="button" data-crumb="home">Home</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <button class="crumb-link" type="button" data-crumb="play">Play</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <span class="crumb-current" id="menu-mode-title">Daily Challenge</span>
+              </nav>
+
+              <div class="mode-grid">
+                <button class="mode-card" id="menu-pick-car" type="button">
+                  <h3>Car</h3>
+                  <span class="mode-card-progress mono hidden" id="pick-car-progress">0/3 Attempts</span>
+                </button>
+
+                <button class="mode-card mode-card-truck" id="menu-pick-truck" type="button">
+                  <h3>Truck</h3>
+                  <span class="mode-card-progress mono hidden" id="pick-truck-progress">0/3 Attempts</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="menu-practice-type-view hidden" id="menu-practice-type-view">
+              <nav class="menu-breadcrumbs" aria-label="Menu navigation">
+                <button class="crumb-link" type="button" data-crumb="home">Home</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <button class="crumb-link" type="button" data-crumb="play">Play</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <button class="crumb-link" type="button" data-crumb="practice">Practice</button>
+                <span class="crumb-sep" aria-hidden="true">/</span>
+                <span class="crumb-current" id="menu-practice-vehicle-crumb">Car</span>
+              </nav>
+
+              <div class="menu-play-list">
+                <button class="menu-btn menu-btn-hero" id="menu-practice-lots-btn" type="button">Parking Lots</button>
+                <button class="menu-btn menu-btn-sky" id="menu-practice-freeroam-btn" type="button">Free Roam</button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            class="menu-scroll-chevron"
+            id="menu-scroll-featured-btn"
+            type="button"
+            aria-label="Scroll down to Daily Challenges"
+            title="Daily Challenges"
+          >
+            <span class="menu-scroll-label">Daily Challenges</span>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M5 9l7 7 7-7" />
+            </svg>
           </button>
-
-          <button class="menu-btn-freeroam" id="menu-freeroam-btn" type="button">
-            <span>Free Roam</span>
-            <span class="menu-btn-sub">Downtown City</span>
-          </button>
-
-          <div class="menu-secondary-grid">
-            <button class="menu-btn" id="menu-practice-btn" type="button">Practice</button>
-            <button class="menu-btn menu-btn-gold" id="menu-shop-btn" type="button">Shop</button>
-            <button class="menu-btn" id="menu-settings-btn" type="button">Settings</button>
-            <button class="menu-btn" id="menu-leaderboard-btn" type="button">Leaderboard</button>
-          </div>
         </div>
 
-        <!-- Step 2: Car or Truck Picker (shown right after Play or Practice) -->
-        <div class="menu-mode-view hidden" id="menu-mode-view">
-          <div class="mode-picker-bar">
-            <button class="mode-back-btn" id="menu-mode-back" type="button">Back</button>
-            <span class="mode-picker-title" id="menu-mode-title">Play — Choose Vehicle</span>
+        <section class="menu-featured-daily" id="menu-featured-daily" aria-label="Daily Challenges">
+          <div class="featured-section-header">
+            <span class="featured-section-title">DAILY CHALLENGES</span>
           </div>
 
-          <div class="mode-grid">
-            <button class="mode-card" id="menu-pick-car" type="button">
-              <div class="mode-card-top">
-                <span class="mode-chip" id="pick-car-chip">DAILY CAR</span>
+          <div class="featured-maps-grid">
+            <div class="featured-map-card featured-car-card" id="featured-car-card">
+              <div class="featured-card-top">
+                <span class="featured-type-badge car">DAILY CAR</span>
+                <span class="featured-par-tag mono" id="featured-car-meta">Easy</span>
               </div>
-              <h3>Car</h3>
-              <p class="mode-desc" id="pick-car-sub">Par 16s</p>
-              <div class="mode-card-footer">
-                <span class="mode-cta">Start</span>
-              </div>
-            </button>
+              <div class="featured-map-name" id="featured-car-title">Level 1a</div>
 
-            <button class="mode-card mode-card-truck" id="menu-pick-truck" type="button">
-              <div class="mode-card-top">
-                <span class="mode-chip truck" id="pick-truck-chip">DAILY TRUCK</span>
+              <button class="featured-map-stage featured-map-preview-btn" id="featured-car-explore-btn" type="button" aria-label="View Daily Car Map in 3D">
+                <img class="featured-map-img" id="featured-car-img" alt="Daily Car 3D Level Preview" />
+                <span class="featured-explore-pill">View</span>
+              </button>
+
+              <div class="featured-progress-row">
+                <span class="featured-progress-pill mono" id="featured-car-progress">0/3 Attempts</span>
+                <span class="featured-total-pill mono" id="featured-car-total">Total 0 pts</span>
               </div>
-              <h3>Truck</h3>
-              <p class="mode-desc" id="pick-truck-sub">Par 35s</p>
-              <div class="mode-card-footer">
-                <span class="mode-cta">Start</span>
+
+              <button class="menu-btn menu-btn-hero" id="featured-car-play-btn" type="button">Play Daily Car</button>
+            </div>
+
+            <div class="featured-map-card featured-truck-card" id="featured-truck-card">
+              <div class="featured-card-top">
+                <span class="featured-type-badge truck">DAILY TRUCK</span>
+                <span class="featured-par-tag mono" id="featured-truck-meta">Easy</span>
               </div>
-            </button>
+              <div class="featured-map-name" id="featured-truck-title">Level 1b</div>
+
+              <button class="featured-map-stage featured-map-preview-btn" id="featured-truck-explore-btn" type="button" aria-label="View Daily Truck Map in 3D">
+                <img class="featured-map-img" id="featured-truck-img" alt="Daily Truck 3D Level Preview" />
+                <span class="featured-explore-pill">View</span>
+              </button>
+
+              <div class="featured-progress-row">
+                <span class="featured-progress-pill mono" id="featured-truck-progress">0/3 Attempts</span>
+                <span class="featured-total-pill mono" id="featured-truck-total">Total 0 pts</span>
+              </div>
+
+              <button class="menu-btn menu-btn-gold" id="featured-truck-play-btn" type="button">Play Daily Truck</button>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
 
-    <!-- In-Game HUD -->
     <div id="game-hud" class="hidden">
-      <!-- Off-screen target indicator -->
       <div id="offscreen-indicator" class="offscreen-indicator hidden" aria-hidden="true">
         <span class="offscreen-arrow">
           <svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor"><polygon points="6,1 11,10 1,10" /></svg>
@@ -105,9 +162,7 @@
         <span class="offscreen-label">P</span>
       </div>
 
-      <!-- Top HUD Bar -->
       <header class="hud-top">
-        <!-- Left: Mode + Level Selector -->
         <div class="hud-card level-card" id="open-levels-btn" role="button" tabindex="0" title="Choose Level">
           <div class="brand-row">
             <span class="brand-badge">P</span>
@@ -115,17 +170,16 @@
             <span class="level-pill" id="hud-difficulty">Easy</span>
           </div>
           <div class="level-title-row">
-            <span id="hud-level-name">1. Sunny Bay</span>
+            <span id="hud-level-name">Level 1a</span>
             <span class="chevron-down">v</span>
           </div>
           <div class="level-par-row">
-            <span id="hud-par-wrap">Par <strong id="hud-par-time">16s</strong></span>
+            <span id="hud-par-wrap" style="display:none"></span>
             <span class="dot" id="hud-best-dot" style="display:none">·</span>
             <span id="hud-best-label" class="best-inline"></span>
           </div>
         </div>
 
-        <!-- Center: Stopwatch, Target & Pending Bump Penalty -->
         <div class="hud-card metrics-card">
           <div class="metric-block timer-block" id="timer-block">
             <div class="metric-label">TIME</div>
@@ -147,8 +201,12 @@
           </div>
         </div>
 
-        <!-- Right: Clean 3-Button HUD (Camera, Restart, Hamburger Settings/Menu) -->
         <div class="hud-actions">
+          <button class="icon-btn" id="btn-expand" type="button" title="Expand / Fullscreen" aria-label="Expand Fullscreen">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" aria-hidden="true">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            </svg>
+          </button>
           <button class="icon-btn" id="btn-camera-reset" type="button" title="Reset Camera (C)" aria-label="Reset Camera">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
               <path d="M4 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2.4l4-2.4v10l-4-2.4V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
@@ -171,7 +229,6 @@
         </div>
       </header>
 
-      <!-- Center-Top Contextual Status / Parking Progress -->
       <div id="park-status" class="park-status hidden">
         <div class="park-status-text" id="park-status-text">ALIGN IN BAY</div>
         <div class="park-progress-track">
@@ -179,13 +236,11 @@
         </div>
       </div>
 
-      <!-- Brief Level Tip Banner (auto-fades on drive) -->
       <div id="tip-banner" class="tip-banner">
         <span id="tip-text">Reverse into the glowing bay.</span>
       </div>
 
-      <!-- Bottom Left: Interactive Steering Wheel -->
-      <div class="hud-card cockpit-card" id="cockpit-card">
+      <div class="hud-card cockpit-card hidden" id="cockpit-card">
         <div class="wheel-interactive-wrap" id="steer-wheel-hit" title="Drag to steer">
           <svg class="wheel-arc-svg" viewBox="0 0 132 132" width="132" height="132" aria-hidden="true">
             <circle cx="66" cy="66" r="60" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="5" />
@@ -209,12 +264,6 @@
             <span class="steer-angle-val mono" id="hud-steer-angle">0°</span>
             <span class="steer-dir-tag" id="hud-steer-dir">STRAIGHT</span>
           </div>
-          <div class="wheel-btns">
-            <button class="center-wheel-btn" id="btn-center-wheel" type="button" title="Center Wheel (X)">
-              <span>Center</span>
-              <kbd>X</kbd>
-            </button>
-          </div>
           <div class="gear-speed-row">
             <div class="gear-row">
               <span class="gear-tag" id="gear-P">P</span>
@@ -229,10 +278,9 @@
         </div>
       </div>
 
-      <!-- Bottom Left (Arrow Mode): Steering Arrows + Live Wheel Indicator -->
-      <div class="hud-card arrows-card hidden" id="arrows-card" aria-label="Arrow Steering">
+      <div class="hud-card arrows-card" id="arrows-card" aria-label="Arrow Steering">
         <div class="arrows-top-row">
-          <div class="mini-wheel-indicator" id="mini-wheel-hit" title="Tap to center">
+          <div class="mini-wheel-indicator" id="mini-wheel-hit">
             <svg class="mini-wheel-arc" viewBox="0 0 54 54" width="54" height="54" aria-hidden="true">
               <circle cx="27" cy="27" r="24" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3" />
               <rect x="26" y="1" width="2" height="5" rx="1" fill="rgba(255,255,255,0.55)" />
@@ -250,7 +298,6 @@
           </div>
           <div class="arrows-meta">
             <span class="arrows-angle-val mono" id="arrows-angle-val">0°</span>
-            <button class="arrows-mini-btn" id="btn-arrows-center" type="button" title="Center (X)">Center</button>
           </div>
         </div>
         <div class="steer-arrows-row">
@@ -265,7 +312,6 @@
         </div>
       </div>
 
-      <!-- Bottom Right: Touch Pedals (Brake / Backward / Forward) -->
       <div class="right-controls-stack">
         <div class="hud-card pedals-card" id="pedals-card" aria-label="Drive Controls">
           <button class="pedal-btn brake-pedal" id="pedal-brake" type="button" aria-label="Brake">
@@ -284,7 +330,6 @@
       </div>
     </div>
 
-    <!-- Settings Popup Modal (Toggles + Controls + Main Menu button at bottom) -->
     <div id="settings-modal" class="modal-backdrop hidden">
       <div class="modal-panel settings-panel">
         <div class="modal-header">
@@ -299,22 +344,22 @@
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-title">Steering Input</div>
-              <div class="setting-sub">Wheel or arrow buttons</div>
+              <div class="setting-sub">Arrow buttons or wheel</div>
             </div>
             <div class="seg-group">
-              <button class="seg-btn active" id="opt-ctrl-wheel" type="button">Wheel</button>
-              <button class="seg-btn" id="opt-ctrl-arrows" type="button">Arrows</button>
+              <button class="seg-btn active" id="opt-ctrl-arrows" type="button">Arrows</button>
+              <button class="seg-btn" id="opt-ctrl-wheel" type="button">Wheel</button>
             </div>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-title">Wheel Return</div>
-              <div class="setting-sub">Hold angle or auto-center</div>
+              <div class="setting-sub">Auto-center or hold angle</div>
             </div>
             <div class="seg-group">
-              <button class="seg-btn active" id="opt-sticky-on" type="button">Sticky</button>
-              <button class="seg-btn" id="opt-sticky-off" type="button">Auto</button>
+              <button class="seg-btn active" id="opt-sticky-off" type="button">Auto</button>
+              <button class="seg-btn" id="opt-sticky-on" type="button">Sticky</button>
             </div>
           </div>
 
@@ -332,7 +377,7 @@
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-title">Sound</div>
-              <div class="setting-sub">Engine and effects</div>
+              <div class="setting-sub">UI and gameplay effects</div>
             </div>
             <div class="seg-group">
               <button class="seg-btn active" id="opt-sound-on" type="button">On</button>
@@ -341,16 +386,15 @@
           </div>
         </div>
 
-        <!-- Inline Controls Reference -->
         <div class="settings-controls-box">
           <div class="settings-section-label">CONTROLS</div>
           <div class="controls-grid">
             <div class="ctrl-item"><kbd>W</kbd><kbd>S</kbd><span>Forward / Backward</span></div>
             <div class="ctrl-item"><kbd>A</kbd><kbd>D</kbd><span>Steer Left / Right</span></div>
             <div class="ctrl-item"><kbd>Space</kbd><span>Brake</span></div>
-            <div class="ctrl-item"><kbd>X</kbd><span>Center Wheel</span></div>
             <div class="ctrl-item"><kbd>Drag</kbd><kbd>Q</kbd><kbd>E</kbd><span>Orbit Camera</span></div>
-            <div class="ctrl-item"><kbd>C</kbd><kbd>R</kbd><span>Reset Cam / Level</span></div>
+            <div class="ctrl-item"><kbd>C</kbd><span>Reset Camera</span></div>
+            <div class="ctrl-item"><kbd>R</kbd><span>Restart Level</span></div>
           </div>
           <div class="controls-note">Each bump adds +5s at finish. Back into bays front-out.</div>
         </div>
@@ -361,34 +405,44 @@
       </div>
     </div>
 
-    <!-- Level Selector Modal -->
     <div id="levels-modal" class="modal-backdrop hidden">
       <div class="modal-panel levels-panel">
         <div class="modal-header">
           <div>
-            <h2 id="levels-modal-title">Select Lot</h2>
-            <p class="modal-sub">Beat Par cleanly for 3 Stars.</p>
+            <h2 id="levels-modal-title">Select Level</h2>
+            <p class="modal-sub" id="levels-modal-sub">61 levels</p>
           </div>
           <button class="close-btn" id="close-levels-btn" type="button" aria-label="Close">X</button>
+        </div>
+        <div class="levels-filter-bar" id="levels-filter-bar">
+          <button class="levels-filter-btn active" type="button" data-filter="all">All</button>
+          <button class="levels-filter-btn" type="button" data-filter="Easy">Easy</button>
+          <button class="levels-filter-btn" type="button" data-filter="Medium">Medium</button>
+          <button class="levels-filter-btn" type="button" data-filter="Hard">Hard</button>
+          <button class="levels-filter-btn" type="button" data-filter="Pro">Pro</button>
         </div>
         <div class="levels-grid" id="levels-grid"></div>
       </div>
     </div>
 
-    <!-- Daily Leaderboard Modal -->
     <div id="leaderboard-modal" class="modal-backdrop hidden">
       <div class="modal-panel leaderboard-panel">
         <div class="modal-header">
           <div>
             <h2 id="lb-modal-title">Leaderboard</h2>
-            <p class="modal-sub" id="lb-modal-sub">Fastest final time including +5s bump penalties.</p>
+            <p class="modal-sub" id="lb-modal-sub">Ranked by points (time, parking quality &amp; bumps).</p>
           </div>
           <button class="close-btn" id="close-lb-btn" type="button" aria-label="Close">X</button>
         </div>
-        <div class="lb-tabs">
-          <button class="lb-tab active" id="lb-tab-car" type="button">Daily Car</button>
-          <button class="lb-tab" id="lb-tab-truck" type="button">Daily Truck</button>
+        <div class="lb-scope-tabs">
+          <button class="lb-tab active" id="lb-scope-daily" type="button">Daily Challenge</button>
+          <button class="lb-tab" id="lb-scope-total" type="button">Total Points</button>
         </div>
+        <div class="lb-tabs">
+          <button class="lb-tab active" id="lb-tab-car" type="button">Car</button>
+          <button class="lb-tab" id="lb-tab-truck" type="button">Truck</button>
+        </div>
+        <div class="lb-progress-banner mono" id="lb-progress-banner">Today: 0/3 Attempts</div>
         <div class="lb-list" id="lb-list"></div>
         <div class="modal-footer">
           <button class="primary-btn" id="lb-play-btn" type="button">Play Daily</button>
@@ -396,7 +450,6 @@
       </div>
     </div>
 
-    <!-- Shop Modal -->
     <div id="shop-modal" class="modal-backdrop hidden">
       <div class="modal-panel shop-panel">
         <div class="modal-header">
@@ -405,7 +458,10 @@
             <p class="modal-sub">Preview and equip vehicles.</p>
           </div>
           <div class="shop-header-right">
-            <span class="coins-pill mono" id="shop-coins-val">0 COINS</span>
+            <span class="coins-pill shop-coins-pill mono" id="shop-coins-val">
+              <img class="shop-coin-icon" id="shop-header-coin-icon" alt="" aria-hidden="true" />
+              <span id="shop-coins-amount">0</span>
+            </span>
             <button class="close-btn" id="close-shop-btn" type="button" aria-label="Close">X</button>
           </div>
         </div>
@@ -418,7 +474,6 @@
           <div class="shop-preview-canvas" id="shop-preview-canvas"></div>
           <div class="shop-preview-overlay">
             <span class="shop-preview-name" id="shop-preview-name">Coral Coupe</span>
-            <span class="shop-preview-badge" id="shop-preview-badge">EQUIPPED</span>
           </div>
           <div class="shop-preview-hint">Drag to spin</div>
         </div>
@@ -426,7 +481,35 @@
       </div>
     </div>
 
-    <!-- Victory Modal -->
+    <div id="shop-confirm-modal" class="modal-backdrop shop-confirm-backdrop hidden">
+      <div class="modal-panel shop-confirm-panel">
+        <div class="modal-header">
+          <div>
+            <h2>Confirm Purchase</h2>
+            <p class="modal-sub" id="shop-confirm-desc">Unlock for your garage.</p>
+          </div>
+          <button class="close-btn" id="shop-confirm-close" type="button" aria-label="Close">X</button>
+        </div>
+        <div class="shop-confirm-body">
+          <div class="shop-confirm-thumb-box">
+            <img class="shop-confirm-thumb" id="shop-confirm-thumb" alt="" draggable="false" />
+          </div>
+          <div class="shop-confirm-info">
+            <div class="shop-confirm-name" id="shop-confirm-name">Midnight GT</div>
+            <div class="shop-confirm-price-row mono">
+              <img class="shop-coin-icon shop-coin-icon-lg" id="shop-confirm-coin-icon" alt="" aria-hidden="true" />
+              <span id="shop-confirm-price">180</span>
+            </div>
+            <div class="shop-confirm-balance mono" id="shop-confirm-balance">After purchase: 0</div>
+          </div>
+        </div>
+        <div class="shop-confirm-actions">
+          <button class="secondary-btn" id="shop-confirm-cancel" type="button">Cancel</button>
+          <button class="primary-btn shop-confirm-buy-btn" id="shop-confirm-buy" type="button">Buy</button>
+        </div>
+      </div>
+    </div>
+
     <div id="victory-modal" class="modal-backdrop hidden">
       <div class="modal-panel victory-panel">
         <div class="victory-stars" id="victory-stars"></div>
@@ -435,34 +518,39 @@
 
         <div class="victory-badges" id="victory-badges"></div>
 
-        <!-- Coin Reward Breakdown -->
+        <div class="victory-points-box" id="victory-points-box">
+          <div class="vpts-top">
+            <span class="vpts-earned mono" id="v-points-earned">0 PTS</span>
+            <span class="vpts-meta mono" id="v-points-meta">Best: 0 pts</span>
+          </div>
+          <div class="vpts-breakdown" id="v-points-breakdown">Finish 300 · Time +300 · Parking +180 · No Bumps +100</div>
+        </div>
+
         <div class="victory-coins-box" id="victory-coins-box">
           <div class="vcoins-top">
             <span class="vcoins-earned mono" id="v-coins-earned">+145 COINS</span>
-            <span class="vcoins-wallet mono" id="v-coins-wallet">Wallet: 145</span>
+            <span class="vcoins-wallet mono" id="v-coins-wallet">Balance: 145</span>
           </div>
-          <div class="vcoins-breakdown" id="v-coins-breakdown">Base +50 · Speed +55 · Clean +40</div>
         </div>
 
         <div class="victory-stats">
           <div class="vstat">
-            <span class="vstat-label">FINAL TIME</span>
+            <span class="vstat-label">TIME</span>
             <span class="vstat-val mono" id="v-time">00:08.42</span>
-            <span class="vstat-par" id="v-time-par">Par 16s</span>
+            <span class="vstat-par" id="v-time-par">Target 30s</span>
           </div>
           <div class="vstat">
-            <span class="vstat-label">ALIGNED</span>
+            <span class="vstat-label">PARKING</span>
             <span class="vstat-val mono" id="v-align">96%</span>
-            <span class="vstat-par" id="v-align-note">Bullseye</span>
+            <span class="vstat-par" id="v-align-note">Perfect</span>
           </div>
           <div class="vstat">
             <span class="vstat-label">BUMPS</span>
             <span class="vstat-val mono" id="v-bumps">0</span>
-            <span class="vstat-par" id="v-bumps-note">Clean</span>
+            <span class="vstat-par" id="v-bumps-note">No penalty</span>
           </div>
         </div>
 
-        <!-- Compact Daily Leaderboard Preview -->
         <div class="victory-lb hidden" id="victory-lb">
           <div class="victory-lb-header">
             <span id="victory-lb-rank">Rank #2</span>
@@ -473,7 +561,6 @@
 
         <div class="victory-share-row">
           <button class="share-btn" id="btn-victory-share" type="button">Share Score</button>
-          <button class="secondary-btn vshop-btn" id="btn-victory-shop" type="button">Shop</button>
         </div>
 
         <div class="victory-actions">
@@ -484,7 +571,35 @@
       </div>
     </div>
 
-    <!-- Global Toast Notification -->
+    <div id="map-explorer-hud" class="map-explorer-hud hidden">
+      <div class="explorer-top-bar">
+        <button class="explorer-btn" id="explorer-back-btn" type="button">Back to Menu</button>
+
+        <div class="explorer-center-card">
+          <div class="explorer-mode-tabs">
+            <button class="explorer-tab active" id="explorer-tab-car" type="button">Daily Car</button>
+            <button class="explorer-tab" id="explorer-tab-truck" type="button">Daily Truck</button>
+          </div>
+          <div class="explorer-info-row">
+            <span class="explorer-map-title" id="explorer-map-title">Level 1a</span>
+            <span class="explorer-map-meta mono" id="explorer-map-meta">Easy</span>
+          </div>
+        </div>
+
+        <div class="explorer-cam-controls">
+          <button class="explorer-btn" id="explorer-view-toggle" type="button">Top View</button>
+          <button class="explorer-btn explorer-icon-btn" id="explorer-zoom-in" type="button" title="Zoom In">+</button>
+          <button class="explorer-btn explorer-icon-btn" id="explorer-zoom-out" type="button" title="Zoom Out">-</button>
+          <button class="explorer-btn" id="explorer-reset-btn" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div class="explorer-bottom-bar">
+        <div class="explorer-hint">Drag to Orbit · Right-Drag to Pan · Scroll / Pinch to Zoom</div>
+        <button class="menu-btn menu-btn-hero explorer-play-btn" id="explorer-play-btn" type="button">Play Daily Car</button>
+      </div>
+    </div>
+
     <div id="toast-msg" class="toast-msg hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="/src/main.js"></script>

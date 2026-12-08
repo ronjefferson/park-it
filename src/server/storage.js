@@ -1,20 +1,14 @@
-// Redis-backed persistence and authoritative game logic for ParkIt (Devvit Web + Local Dev).
-// Uses standard Redis primitives supported by @devvit/web/server:
-//   - Sorted Sets (`zAdd`, `zRange`, `zScore`, `zRank`, `zCard`) for Daily Leaderboards (fastest time first)
-//   - Hashes (`hSet`, `hGet`, `hMGet`, `hGetAll`) for Player Profiles & Leaderboard Metadata
-//   - Strings (`set`, `get`, `expire`) for Ghost Replay keyframes
-
 import { MODES } from '../levels.js';
 import { getTodayUTCKey, generateDailyLevel } from '../daily.js';
-import { SHOP_CATALOG, DEV_FREE_SKINS, getSkinById, calculateCoinReward } from '../shop.js';
+import { SHOP_CATALOG, MAX_DAILY_ATTEMPTS, getSkinById, calculateCoinReward, calculateLevelPoints } from '../shop.js';
 
 export const BUMP_PENALTY_SEC = 5;
 
 const PREFIX = 'parkit:v1';
-const LB_TTL_SEC = 45 * 86400; // 45 days
-const GHOST_TTL_SEC = 30 * 86400; // 30 days
+const LB_TTL_SEC = 45 * 86400;
+const GHOST_TTL_SEC = 30 * 86400;
 const MAX_GHOST_FRAMES = 600;
-const MAX_DAILY_HISTORY = 14;
+const MAX_DAILY_HISTORY = 61;
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STAGE_KEY_RE = /^(car|truck)_[a-zA-Z0-9-]{1,20}$/;
@@ -24,15 +18,70 @@ function userKey(userId) {
 }
 
 function lbKey(modeId, dateKey) {
-  return `${PREFIX}:lb:${modeId}:${dateKey}`;
+  return `${PREFIX}:lbpts:${modeId}:${dateKey}`;
 }
 
 function lbMetaKey(modeId, dateKey) {
-  return `${PREFIX}:lbmeta:${modeId}:${dateKey}`;
+  return `${PREFIX}:lbptsmeta:${modeId}:${dateKey}`;
+}
+
+function totalLbKey(modeId) {
+  return `${PREFIX}:total:${modeId}`;
+}
+
+function totalLbMetaKey(modeId) {
+  return `${PREFIX}:totalmeta:${modeId}`;
 }
 
 function ghostKey(stageKey, userId) {
   return `${PREFIX}:ghost:${stageKey}:${userId}`;
+}
+
+function encodeDailyScore(points, totalTime) {
+  const safePts = Math.max(0, Math.round(Number(points) || 0));
+  const timeTie = Math.max(0, 1000 - Math.min(999, Number(totalTime) || 0)) * 0.0001;
+  return -(safePts + timeTie);
+}
+
+function defaultTotals() {
+  return {
+    car: { totalPoints: 0, daysPlayed: 0 },
+    truck: { totalPoints: 0, daysPlayed: 0 },
+  };
+}
+
+function sanitizeTotals(raw) {
+  const def = defaultTotals();
+  if (!raw || typeof raw !== 'object') return def;
+  const clean = (entry) => ({
+    totalPoints: Math.max(0, Math.floor(Number(entry?.totalPoints) || 0)),
+    daysPlayed: Math.max(0, Math.floor(Number(entry?.daysPlayed) || 0)),
+  });
+  return {
+    car: clean(raw.car),
+    truck: clean(raw.truck),
+  };
+}
+
+function normalizeDailyProgressEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const attempts = Array.isArray(raw.attempts) ? raw.attempts.slice(0, MAX_DAILY_ATTEMPTS) : [];
+  const attemptsUsed = Math.max(
+    attempts.length,
+    Math.min(MAX_DAILY_ATTEMPTS, Math.floor(Number(raw.attemptsUsed) || (typeof raw.totalTime === 'number' ? 1 : 0)))
+  );
+  const bestPoints = Math.max(0, Math.floor(Number(raw.bestPoints ?? raw.points) || 0));
+  return {
+    attemptsUsed,
+    attempts,
+    bestPoints,
+    totalTime: typeof raw.totalTime === 'number' ? raw.totalTime : null,
+    rawTime: typeof raw.rawTime === 'number' ? raw.rawTime : null,
+    penaltySec: typeof raw.penaltySec === 'number' ? raw.penaltySec : 0,
+    bumps: typeof raw.bumps === 'number' ? raw.bumps : 0,
+    alignPct: typeof raw.alignPct === 'number' ? raw.alignPct : 0,
+    stars: typeof raw.stars === 'number' ? raw.stars : 0,
+  };
 }
 
 function safeJsonParse(raw, fallback) {
@@ -64,7 +113,6 @@ function toUtcDayIndex(dateKey) {
 export function isValidSubmissionDate(dateKey, todayKey = getTodayUTCKey()) {
   if (!DATE_KEY_RE.test(dateKey)) return false;
   const diff = Math.abs(toUtcDayIndex(todayKey) - toUtcDayIndex(dateKey));
-  // Allow today +/- 1 UTC day to handle players finishing right across UTC midnight
   return diff <= 1;
 }
 
@@ -170,7 +218,6 @@ export function sanitizeGhostFrames(frames, isTruck) {
       ]);
     }
   }
-  // Always include final parked frame
   const last = frames[frames.length - 1];
   if (Array.isArray(last) && last.length >= 4 && out.length > 0) {
     const lastT = Number(last[0]);
@@ -205,7 +252,15 @@ export async function getPlayerProfile(redis, userId, username, todayKey = getTo
   const streakRaw = safeJsonParse(raw.streak, { count: 0, lastDate: null });
   const streak = computeStreakView(streakRaw, todayKey);
   const records = safeJsonParse(raw.records, {});
-  const daily = safeJsonParse(raw.daily, {});
+  const dailyRaw = safeJsonParse(raw.daily, {});
+  const daily = {};
+  if (dailyRaw && typeof dailyRaw === 'object') {
+    for (const [k, v] of Object.entries(dailyRaw)) {
+      const norm = normalizeDailyProgressEntry(v);
+      if (norm) daily[k] = norm;
+    }
+  }
+  const totals = sanitizeTotals(safeJsonParse(raw.totals, null));
 
   return {
     userId,
@@ -213,7 +268,8 @@ export async function getPlayerProfile(redis, userId, username, todayKey = getTo
     economy,
     streak,
     records: records && typeof records === 'object' ? records : {},
-    daily: daily && typeof daily === 'object' ? daily : {},
+    daily,
+    totals,
   };
 }
 
@@ -244,16 +300,89 @@ export async function getDailyLeaderboardFromRedis(redis, { modeId, dateKey, lim
 
   const entries = topRange.map((item, idx) => {
     const meta = safeJsonParse(metaList[idx], {});
+    const points = typeof meta.points === 'number' ? meta.points : Math.max(0, Math.floor(-item.score));
     return {
       rank: idx + 1,
       userId: item.member,
       username: meta.username || 'u/Driver',
-      totalTime: Number(item.score.toFixed(2)),
-      rawTime: typeof meta.rawTime === 'number' ? meta.rawTime : Number(item.score.toFixed(2)),
+      points,
+      totalTime: typeof meta.totalTime === 'number' ? Number(meta.totalTime.toFixed(2)) : 0,
+      rawTime: typeof meta.rawTime === 'number' ? meta.rawTime : 0,
       penaltySec: typeof meta.penaltySec === 'number' ? meta.penaltySec : 0,
       bumps: typeof meta.bumps === 'number' ? meta.bumps : 0,
       alignPct: typeof meta.alignPct === 'number' ? meta.alignPct : 90,
       stars: typeof meta.stars === 'number' ? meta.stars : 2,
+      attemptsUsed: typeof meta.attemptsUsed === 'number' ? meta.attemptsUsed : 1,
+      isPlayer: Boolean(currentUserId && item.member === currentUserId),
+    };
+  });
+
+  let playerRank = null;
+  let playerEntry = entries.find((e) => e.isPlayer) || null;
+  if (playerEntry) {
+    playerRank = playerEntry.rank;
+  } else if (currentUserId) {
+    const rankZero = await redis.zRank(zKey, currentUserId);
+    if (rankZero !== undefined && rankZero !== null) {
+      playerRank = rankZero + 1;
+      const [score, metaRaw] = await Promise.all([
+        redis.zScore(zKey, currentUserId),
+        redis.hGet(mKey, currentUserId),
+      ]);
+      const meta = safeJsonParse(metaRaw, {});
+      if (typeof score === 'number') {
+        const points = typeof meta.points === 'number' ? meta.points : Math.max(0, Math.floor(-score));
+        playerEntry = {
+          rank: playerRank,
+          userId: currentUserId,
+          username: meta.username || 'u/You',
+          points,
+          totalTime: typeof meta.totalTime === 'number' ? Number(meta.totalTime.toFixed(2)) : 0,
+          rawTime: typeof meta.rawTime === 'number' ? meta.rawTime : 0,
+          penaltySec: typeof meta.penaltySec === 'number' ? meta.penaltySec : 0,
+          bumps: typeof meta.bumps === 'number' ? meta.bumps : 0,
+          alignPct: typeof meta.alignPct === 'number' ? meta.alignPct : 90,
+          stars: typeof meta.stars === 'number' ? meta.stars : 2,
+          attemptsUsed: typeof meta.attemptsUsed === 'number' ? meta.attemptsUsed : 1,
+          isPlayer: true,
+        };
+      }
+    }
+  }
+
+  return {
+    modeId: mode,
+    dateKey: date,
+    totalPlayers: Number(totalPlayers) || 0,
+    playerRank,
+    playerEntry,
+    entries,
+  };
+}
+
+export async function getTotalLeaderboardFromRedis(redis, { modeId, limit = 20, currentUserId = null }) {
+  const mode = normalizeModeId(modeId);
+  const cappedLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 20)));
+  const zKey = totalLbKey(mode);
+  const mKey = totalLbMetaKey(mode);
+
+  const [topRange, totalPlayers] = await Promise.all([
+    redis.zRange(zKey, 0, cappedLimit - 1, { by: 'rank' }),
+    redis.zCard(zKey),
+  ]);
+
+  const memberIds = topRange.map((item) => item.member);
+  const metaList = memberIds.length > 0 ? await redis.hMGet(mKey, memberIds) : [];
+
+  const entries = topRange.map((item, idx) => {
+    const meta = safeJsonParse(metaList[idx], {});
+    const totalPoints = typeof meta.totalPoints === 'number' ? meta.totalPoints : Math.max(0, Math.round(-item.score));
+    return {
+      rank: idx + 1,
+      userId: item.member,
+      username: meta.username || 'u/Driver',
+      totalPoints,
+      daysPlayed: typeof meta.daysPlayed === 'number' ? meta.daysPlayed : 1,
       isPlayer: Boolean(currentUserId && item.member === currentUserId),
     };
   });
@@ -276,12 +405,8 @@ export async function getDailyLeaderboardFromRedis(redis, { modeId, dateKey, lim
           rank: playerRank,
           userId: currentUserId,
           username: meta.username || 'u/You',
-          totalTime: Number(score.toFixed(2)),
-          rawTime: typeof meta.rawTime === 'number' ? meta.rawTime : Number(score.toFixed(2)),
-          penaltySec: typeof meta.penaltySec === 'number' ? meta.penaltySec : 0,
-          bumps: typeof meta.bumps === 'number' ? meta.bumps : 0,
-          alignPct: typeof meta.alignPct === 'number' ? meta.alignPct : 90,
-          stars: typeof meta.stars === 'number' ? meta.stars : 2,
+          totalPoints: typeof meta.totalPoints === 'number' ? meta.totalPoints : Math.max(0, Math.round(-score)),
+          daysPlayed: typeof meta.daysPlayed === 'number' ? meta.daysPlayed : 1,
           isPlayer: true,
         };
       }
@@ -290,11 +415,69 @@ export async function getDailyLeaderboardFromRedis(redis, { modeId, dateKey, lim
 
   return {
     modeId: mode,
-    dateKey: date,
     totalPlayers: Number(totalPlayers) || 0,
     playerRank,
     playerEntry,
     entries,
+  };
+}
+
+export async function recordDailyAbortedAttempt(redis, { userId, username, payload }) {
+  const todayKey = getTodayUTCKey();
+  const modeId = normalizeModeId(payload.modeId);
+  const dateKey = normalizeDateKey(payload.dateKey);
+
+  if (!isValidSubmissionDate(dateKey, todayKey)) {
+    return { ok: false, status: 400, error: 'Daily date is outside the active UTC window.' };
+  }
+
+  const profile = await getPlayerProfile(redis, userId, username, todayKey);
+  const stageKey = `${modeId}_${dateKey}`;
+  const prev = profile.daily[stageKey] || {
+    attemptsUsed: 0,
+    attempts: [],
+    bestPoints: 0,
+    totalTime: null,
+    rawTime: null,
+    penaltySec: 0,
+    bumps: 0,
+    alignPct: 0,
+    stars: 0,
+  };
+
+  if (prev.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+    return {
+      ok: true,
+      modeId,
+      dateKey,
+      dailyProgress: prev,
+      attemptsUsed: prev.attemptsUsed,
+      attemptsRemaining: 0,
+    };
+  }
+
+  const nextUsed = Math.min(MAX_DAILY_ATTEMPTS, prev.attemptsUsed + 1);
+  const nextAttempts = [...prev.attempts, { points: 0, aborted: true }].slice(0, MAX_DAILY_ATTEMPTS);
+  const updated = { ...prev, attemptsUsed: nextUsed, attempts: nextAttempts };
+  profile.daily[stageKey] = updated;
+
+  const dailyKeys = Object.keys(profile.daily).sort();
+  while (dailyKeys.length > MAX_DAILY_HISTORY) {
+    delete profile.daily[dailyKeys.shift()];
+  }
+
+  await savePlayerProfileFields(redis, userId, {
+    username,
+    daily: profile.daily,
+  });
+
+  return {
+    ok: true,
+    modeId,
+    dateKey,
+    dailyProgress: updated,
+    attemptsUsed: nextUsed,
+    attemptsRemaining: Math.max(0, MAX_DAILY_ATTEMPTS - nextUsed),
   };
 }
 
@@ -312,6 +495,30 @@ export async function recordDailySubmission(redis, { userId, username, payload }
     return { ok: false, status: 400, error: 'Invalid run time.' };
   }
 
+  const profile = await getPlayerProfile(redis, userId, username, todayKey);
+  const stageKey = `${modeId}_${dateKey}`;
+  const prevDaily = profile.daily[stageKey] || {
+    attemptsUsed: 0,
+    attempts: [],
+    bestPoints: 0,
+    totalTime: null,
+    rawTime: null,
+    penaltySec: 0,
+    bumps: 0,
+    alignPct: 0,
+    stars: 0,
+  };
+
+  if (prevDaily.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+    return {
+      ok: false,
+      status: 400,
+      error: `All ${MAX_DAILY_ATTEMPTS} daily attempts have been used today.`,
+      attemptsUsed: prevDaily.attemptsUsed,
+      dailyProgress: prevDaily,
+    };
+  }
+
   const bumps = Math.max(0, Math.min(50, Math.floor(Number(payload.bumps) || 0)));
   const alignPct = Math.max(0, Math.min(100, Math.round(Number(payload.alignPct) || 0)));
   const rawTime = Number(rawTimeNum.toFixed(2));
@@ -320,6 +527,13 @@ export async function recordDailySubmission(redis, { userId, username, payload }
 
   const dailyLv = generateDailyLevel(modeId, dateKey);
   const stars = computeStars(dailyLv.parTime, totalTime, bumps);
+  const pointsBreakdown = calculateLevelPoints({
+    totalTime,
+    parTime: dailyLv.parTime,
+    alignPct,
+    bumps,
+  });
+  const points = pointsBreakdown.total;
   const reward = calculateCoinReward({
     totalTime,
     parTime: dailyLv.parTime,
@@ -329,32 +543,62 @@ export async function recordDailySubmission(redis, { userId, username, payload }
     isTruck: modeId === 'truck',
   });
 
-  const profile = await getPlayerProfile(redis, userId, username, todayKey);
-  const stageKey = `${modeId}_${dateKey}`;
-  const prevDaily = profile.daily[stageKey];
+  const prevBestPoints = prevDaily.bestPoints || 0;
+  const prevBestTime = typeof prevDaily.totalTime === 'number' ? prevDaily.totalTime : Infinity;
+  const hadCompletedBefore = prevBestPoints > 0;
+  const isNewBest =
+    !hadCompletedBefore ||
+    points > prevBestPoints ||
+    (points === prevBestPoints && totalTime < prevBestTime);
+
+  const nextAttemptsUsed = Math.min(MAX_DAILY_ATTEMPTS, prevDaily.attemptsUsed + 1);
+  const nextAttempts = [
+    ...prevDaily.attempts,
+    { points, totalTime, rawTime, penaltySec, bumps, alignPct, stars },
+  ].slice(0, MAX_DAILY_ATTEMPTS);
+
+  const nextDailyEntry = isNewBest
+    ? {
+        attemptsUsed: nextAttemptsUsed,
+        attempts: nextAttempts,
+        bestPoints: points,
+        totalTime,
+        rawTime,
+        penaltySec,
+        bumps,
+        alignPct,
+        stars,
+      }
+    : {
+        ...prevDaily,
+        attemptsUsed: nextAttemptsUsed,
+        attempts: nextAttempts,
+      };
+
+  profile.daily[stageKey] = nextDailyEntry;
+  const dailyKeys = Object.keys(profile.daily).sort();
+  while (dailyKeys.length > MAX_DAILY_HISTORY) {
+    delete profile.daily[dailyKeys.shift()];
+  }
 
   const zKey = lbKey(modeId, dateKey);
   const mKey = lbMetaKey(modeId, dateKey);
-  const existingScore = await redis.zScore(zKey, userId);
-
-  const isNewBest =
-    (existingScore === undefined || existingScore === null || totalTime < existingScore) &&
-    (!prevDaily || totalTime < prevDaily.totalTime);
-
-  const runRecord = {
-    username,
-    totalTime,
-    rawTime,
-    penaltySec,
-    bumps,
-    alignPct,
-    stars,
-    updatedAt: Date.now(),
-  };
 
   if (isNewBest) {
+    const runRecord = {
+      username,
+      points,
+      totalTime,
+      rawTime,
+      penaltySec,
+      bumps,
+      alignPct,
+      stars,
+      attemptsUsed: nextAttemptsUsed,
+      updatedAt: Date.now(),
+    };
     await Promise.all([
-      redis.zAdd(zKey, { member: userId, score: totalTime }),
+      redis.zAdd(zKey, { member: userId, score: encodeDailyScore(points, totalTime) }),
       redis.hSet(mKey, { [userId]: JSON.stringify(runRecord) }),
     ]);
     await Promise.all([
@@ -362,12 +606,25 @@ export async function recordDailySubmission(redis, { userId, username, payload }
       redis.expire(mKey, LB_TTL_SEC),
     ]);
 
-    profile.daily[stageKey] = { totalTime, rawTime, penaltySec, bumps, alignPct, stars };
-    // Keep player's daily history map compact
-    const dailyKeys = Object.keys(profile.daily).sort();
-    while (dailyKeys.length > MAX_DAILY_HISTORY) {
-      delete profile.daily[dailyKeys.shift()];
+    const deltaPoints = Math.max(0, points - prevBestPoints);
+    profile.totals[modeId].totalPoints += deltaPoints;
+    if (!hadCompletedBefore) {
+      profile.totals[modeId].daysPlayed += 1;
     }
+
+    const tZKey = totalLbKey(modeId);
+    const tMKey = totalLbMetaKey(modeId);
+    await Promise.all([
+      redis.zAdd(tZKey, { member: userId, score: -profile.totals[modeId].totalPoints }),
+      redis.hSet(tMKey, {
+        [userId]: JSON.stringify({
+          username,
+          totalPoints: profile.totals[modeId].totalPoints,
+          daysPlayed: profile.totals[modeId].daysPlayed,
+          updatedAt: Date.now(),
+        }),
+      }),
+    ]);
 
     const cleanGhost = sanitizeGhostFrames(payload.ghostFrames, modeId === 'truck');
     if (cleanGhost) {
@@ -375,16 +632,15 @@ export async function recordDailySubmission(redis, { userId, username, payload }
       await redis.set(gKey, JSON.stringify(cleanGhost));
       await redis.expire(gKey, GHOST_TTL_SEC);
     }
-  } else if (existingScore !== undefined && existingScore !== null) {
-    // Refresh username in metadata if user updated display casing
+  } else {
     const existingMeta = safeJsonParse(await redis.hGet(mKey, userId), null);
-    if (existingMeta && existingMeta.username !== username) {
+    if (existingMeta) {
       existingMeta.username = username;
+      existingMeta.attemptsUsed = nextAttemptsUsed;
       await redis.hSet(mKey, { [userId]: JSON.stringify(existingMeta) });
     }
   }
 
-  // Advance streak and award coins server-side
   const nextStreak = advanceStreak(profile.streak, dateKey);
   profile.economy.coins = Math.max(0, Math.floor(profile.economy.coins + reward.total));
 
@@ -395,6 +651,7 @@ export async function recordDailySubmission(redis, { userId, username, payload }
     equipped: profile.economy.equipped,
     streak: { count: nextStreak.count, lastDate: nextStreak.lastDate },
     daily: profile.daily,
+    totals: profile.totals,
   });
 
   const boardResult = await getDailyLeaderboardFromRedis(redis, {
@@ -409,6 +666,13 @@ export async function recordDailySubmission(redis, { userId, username, payload }
     username,
     modeId,
     dateKey,
+    points,
+    pointsBreakdown,
+    bestPoints: nextDailyEntry.bestPoints,
+    attemptsUsed: nextAttemptsUsed,
+    attemptsRemaining: Math.max(0, MAX_DAILY_ATTEMPTS - nextAttemptsUsed),
+    dailyProgress: nextDailyEntry,
+    totals: profile.totals,
     totalTime,
     rawTime,
     penaltySec,
@@ -446,6 +710,13 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
   const totalTime = Number((rawTime + penaltySec).toFixed(2));
 
   const stars = computeStars(level.parTime, totalTime, bumps);
+  const pointsBreakdown = calculateLevelPoints({
+    totalTime,
+    parTime: level.parTime,
+    alignPct,
+    bumps,
+  });
+  const points = pointsBreakdown.total;
   const reward = calculateCoinReward({
     totalTime,
     parTime: level.parTime,
@@ -458,10 +729,12 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
   const profile = await getPlayerProfile(redis, userId, username);
   const recKey = `${modeId}_${level.id}`;
   const prev = profile.records[recKey];
-  const isNewBest = !prev || totalTime < prev.bestTime;
+  const prevPts = Number(prev?.bestPoints) || 0;
+  const isNewBest = !prev || points > prevPts || (points === prevPts && totalTime < prev.bestTime);
 
   profile.records[recKey] = {
     bestTime: prev ? Math.min(prev.bestTime, totalTime) : totalTime,
+    bestPoints: Math.max(prevPts, points),
     stars: prev ? Math.max(prev.stars || 0, stars) : stars,
   };
   profile.economy.coins = Math.max(0, Math.floor(profile.economy.coins + reward.total));
@@ -486,6 +759,8 @@ export async function recordPracticeSubmission(redis, { userId, username, payloa
   return {
     ok: true,
     stageKey: recKey,
+    points,
+    pointsBreakdown,
     totalTime,
     rawTime,
     penaltySec,
@@ -511,8 +786,7 @@ export async function equipOrPurchaseSkinInRedis(redis, { userId, username, cate
   const ownedList = profile.economy.owned[category];
   let action = 'equipped';
 
-  if (DEV_FREE_SKINS || ownedList.includes(skin.id)) {
-    if (!ownedList.includes(skin.id)) ownedList.push(skin.id);
+  if (ownedList.includes(skin.id)) {
     profile.economy.equipped[category] = skin.id;
   } else {
     if (profile.economy.coins < skin.price) {
@@ -527,7 +801,6 @@ export async function equipOrPurchaseSkinInRedis(redis, { userId, username, cate
     }
     profile.economy.coins -= skin.price;
     ownedList.push(skin.id);
-    profile.economy.equipped[category] = skin.id;
     action = 'purchased';
   }
 

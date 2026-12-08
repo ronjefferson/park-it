@@ -1,9 +1,4 @@
-// Combined Coin Economy & Distinct 3D Vehicle/Trailer Models Catalog for ParkIt.
-
 const ECONOMY_KEY = 'parkit_economy_v1';
-
-// Development toggle: allows equipping every cosmetic for free during testing/dev!
-export const DEV_FREE_SKINS = true;
 
 export const CAR_SKINS = [
   {
@@ -269,7 +264,6 @@ export function saveEconomy(state) {
   try {
     localStorage.setItem(ECONOMY_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage errors
   }
 }
 
@@ -286,10 +280,29 @@ export function getEquippedSkins(econ) {
   };
 }
 
-/**
- * Compute coins rewarded for completing a parking stage.
- * Higher rewards for faster time (vs Par Time), zero bumps, bullseye alignment, and Daily runs!
- */
+export const MAX_DAILY_ATTEMPTS = 3;
+
+export function calculateLevelPoints({ totalTime, parTime, alignPct, bumps }) {
+  const safePar = Math.max(10, Number(parTime) || 30);
+  const safeTime = Math.max(1, Number(totalTime) || safePar);
+  const safeAlign = Math.max(0, Math.min(100, Math.round(Number(alignPct) || 0)));
+  const safeBumps = Math.max(0, Math.floor(Number(bumps) || 0));
+
+  const base = 300;
+  let speedPts;
+  if (safeTime <= safePar) {
+    speedPts = 300 + Math.round(Math.min(100, ((safePar - safeTime) / safePar) * 200));
+  } else {
+    speedPts = Math.max(40, Math.round(300 * (safePar / safeTime)));
+  }
+
+  const qualityPts = Math.round((safeAlign / 100) * 180) + (safeAlign >= 92 ? 20 : 0);
+  const cleanPts = safeBumps === 0 ? 100 : Math.max(-150, -safeBumps * 35);
+  const total = Math.max(50, base + speedPts + qualityPts + cleanPts);
+
+  return { total, base, speedPts, qualityPts, cleanPts };
+}
+
 export function calculateCoinReward({ totalTime, parTime, bumps, alignPct, isDaily, isTruck }) {
   const base = (isDaily ? 90 : 50) + (isTruck ? 15 : 0);
 
@@ -338,8 +351,7 @@ export function purchaseOrEquipSkin(econ, category, skinId) {
   if (!skin) return { ok: false, reason: 'not_found' };
 
   const ownedList = econ.owned[category];
-  if (DEV_FREE_SKINS || ownedList.includes(skin.id)) {
-    if (!ownedList.includes(skin.id)) ownedList.push(skin.id);
+  if (ownedList.includes(skin.id)) {
     econ.equipped[category] = skin.id;
     saveEconomy(econ);
     return { ok: true, action: 'equipped', skin };
@@ -351,7 +363,6 @@ export function purchaseOrEquipSkin(econ, category, skinId) {
 
   econ.coins -= skin.price;
   ownedList.push(skin.id);
-  econ.equipped[category] = skin.id;
   saveEconomy(econ);
   return { ok: true, action: 'purchased', skin };
 }

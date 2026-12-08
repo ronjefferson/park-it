@@ -1,6 +1,3 @@
-// Main entry point for ParkIt: Daily Parking Challenges, Car Mode & Truck+Trailer Mode,
-// Time-Attack with Bump Penalties, Alignment Grade, Ghost Replay, Leaderboard, and Share Card.
-
 import { MODES, buildLevelColliders, createFreeRoamLevel } from './levels.js';
 import {
   getVehicleSpec,
@@ -11,10 +8,6 @@ import {
 } from './physics.js';
 import {
   getTodayUTCKey,
-  getDailyNumber,
-  getTimeUntilNextUTCDay,
-  getDailyTheme,
-  getDailyBiome,
   generateDailyLevel,
 } from './daily.js';
 import {
@@ -22,7 +15,12 @@ import {
   getRivalNamesForToday,
   getDailyLeaderboard,
   fetchDailyLeaderboard,
+  getTotalLeaderboard,
+  fetchTotalLeaderboard,
+  getDailyProgress,
   getPlayerDailyResult,
+  getPlayerTotals,
+  consumeDailyAbortedAttempt,
   getStreakState,
   submitDailyRun,
   submitPracticeRun,
@@ -35,21 +33,23 @@ import {
 } from './community.js';
 import {
   SHOP_CATALOG,
-  DEV_FREE_SKINS,
+  MAX_DAILY_ATTEMPTS,
   loadEconomy,
   getEquippedSkins,
   calculateCoinReward,
+  calculateLevelPoints,
   awardCoins,
   applyServerEconomy,
   purchaseOrEquipSkin,
 } from './shop.js';
+import { tryExpandOnUserAction, toggleExpandView, consumePendingLaunch } from './devvitMode.js';
 import { GameScene } from './scene.js';
 import { ShopPreviewStage } from './shopPreview.js';
 import { SoundEngine } from './audio.js';
 
 const STORAGE_KEY = 'parkit_time_records_v2';
-const STICKY_STORAGE_KEY = 'parkit_sticky_steer_v1';
-const CONTROL_MODE_KEY = 'parkit_control_mode_v1';
+const STICKY_STORAGE_KEY = 'parkit_sticky_steer_v2';
+const CONTROL_MODE_KEY = 'parkit_control_mode_v2';
 const GHOST_PREF_KEY = 'parkit_ghost_enabled_v1';
 const BUMP_PENALTY_SEC = 5;
 
@@ -75,24 +75,23 @@ function saveRecords(records) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
   } catch {
-    // Ignore storage quota errors
   }
 }
 
 function loadStickyPref() {
   try {
     const val = localStorage.getItem(STICKY_STORAGE_KEY);
-    return val === null ? true : val === 'true';
+    return val === null ? false : val === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
 function loadControlMode() {
   try {
-    return localStorage.getItem(CONTROL_MODE_KEY) === 'arrows' ? 'arrows' : 'wheel';
+    return localStorage.getItem(CONTROL_MODE_KEY) === 'wheel' ? 'wheel' : 'arrows';
   } catch {
-    return 'wheel';
+    return 'arrows';
   }
 }
 
@@ -129,7 +128,6 @@ class ParkItGame {
     this.economy = loadEconomy();
     this.shopTab = 'car';
 
-    // Apply player's equipped Car, Truck Cab, and Trailer cosmetics right away
     this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
 
     this.todayKey = getTodayUTCKey();
@@ -157,21 +155,16 @@ class ParkItGame {
     this.lastShareText = '';
     this.toastTimer = null;
 
-    // Ghost replay state
     this.ghostEnabled = loadGhostPref();
     this.activeGhost = null;
     this.recordingFrames = [];
     this.ghostSampleAccum = 0;
 
-    // Input state
     this.keys = new Set();
     this.canvasPointers = new Map();
     this.pinchLastDist = null;
     this.touchPedals = { fwd: false, rev: false, brake: false };
 
-    // Interactive steering wheel state
-    // Keep drag full-lock range at 210 deg so touch/mouse control feel stays responsive,
-    // while capping visual wheel spin & degree readout at max ±360°!
     this.WHEEL_DRAG_DEG = 210;
     this.WHEEL_CAR_DISPLAY_DEG = 360;
     this.WHEEL_TRUCK_DISPLAY_DEG = 360;
@@ -189,33 +182,31 @@ class ParkItGame {
     this.touchSteer = { left: false, right: false };
 
     this.menuFlow = 'play';
+    this.practiceVehicle = 'car';
     this.isFreeRoamSession = false;
     this.freeRoamCompletedBays = new Set();
     this.freeRoamActiveBayId = null;
+    this._truckWasMoving = false;
+    this._truckWasStopped = true;
+    this._airBrakeStopCd = 0;
+    this._airBrakeGoCd = 0;
     this.freeRoamJustParkedBayId = null;
     this._hudCache = {};
 
-    // Cache DOM elements
     this.dom = {
       mainMenu: document.getElementById('main-menu'),
       gameHud: document.getElementById('game-hud'),
       menuHomeView: document.getElementById('menu-home-view'),
+      menuPlayView: document.getElementById('menu-play-view'),
       menuModeView: document.getElementById('menu-mode-view'),
+      menuPracticeTypeView: document.getElementById('menu-practice-type-view'),
       menuModeTitle: document.getElementById('menu-mode-title'),
-      pickCarChip: document.getElementById('pick-car-chip'),
-      pickCarSub: document.getElementById('pick-car-sub'),
-      pickTruckChip: document.getElementById('pick-truck-chip'),
-      pickTruckSub: document.getElementById('pick-truck-sub'),
-      menuDailyBadge: document.getElementById('menu-daily-badge'),
-      menuDailyTheme: document.getElementById('menu-daily-theme'),
-      menuCoinsPill: document.getElementById('menu-coins-pill'),
-      menuStreakPill: document.getElementById('menu-streak-pill'),
-      menuCountdown: document.getElementById('menu-countdown'),
+      menuPracticeVehicleCrumb: document.getElementById('menu-practice-vehicle-crumb'),
+      menuPracticeLotsBtn: document.getElementById('menu-practice-lots-btn'),
       modeLabel: document.getElementById('hud-mode-label'),
       levelName: document.getElementById('hud-level-name'),
       difficulty: document.getElementById('hud-difficulty'),
       parWrap: document.getElementById('hud-par-wrap'),
-      parTime: document.getElementById('hud-par-time'),
       bestDot: document.getElementById('hud-best-dot'),
       bestLabel: document.getElementById('hud-best-label'),
       timerVal: document.getElementById('hud-timer'),
@@ -235,14 +226,12 @@ class ParkItGame {
       steerArcPath: document.getElementById('steer-arc-path'),
       steerAngleVal: document.getElementById('hud-steer-angle'),
       steerDirTag: document.getElementById('hud-steer-dir'),
-      btnCenterWheel: document.getElementById('btn-center-wheel'),
       cockpitCard: document.getElementById('cockpit-card'),
       arrowsCard: document.getElementById('arrows-card'),
       miniWheelHit: document.getElementById('mini-wheel-hit'),
       miniWheelSvg: document.getElementById('mini-wheel-svg'),
       miniSteerArc: document.getElementById('mini-steer-arc'),
       arrowsAngleVal: document.getElementById('arrows-angle-val'),
-      btnArrowsCenter: document.getElementById('btn-arrows-center'),
       btnSteerLeft: document.getElementById('btn-steer-left'),
       btnSteerRight: document.getElementById('btn-steer-right'),
       pedalFwd: document.getElementById('pedal-fwd'),
@@ -267,28 +256,48 @@ class ParkItGame {
       optSoundOff: document.getElementById('opt-sound-off'),
       levelsModal: document.getElementById('levels-modal'),
       levelsModalTitle: document.getElementById('levels-modal-title'),
+      levelsModalSub: document.getElementById('levels-modal-sub'),
+      levelsFilterBar: document.getElementById('levels-filter-bar'),
       levelsGrid: document.getElementById('levels-grid'),
       leaderboardModal: document.getElementById('leaderboard-modal'),
+      lbModalSub: document.getElementById('lb-modal-sub'),
+      lbScopeDaily: document.getElementById('lb-scope-daily'),
+      lbScopeTotal: document.getElementById('lb-scope-total'),
       lbTabCar: document.getElementById('lb-tab-car'),
       lbTabTruck: document.getElementById('lb-tab-truck'),
+      lbProgressBanner: document.getElementById('lb-progress-banner'),
+      lbPlayBtn: document.getElementById('lb-play-btn'),
       lbList: document.getElementById('lb-list'),
       shopModal: document.getElementById('shop-modal'),
       shopCoinsVal: document.getElementById('shop-coins-val'),
+      shopHeaderCoinIcon: document.getElementById('shop-header-coin-icon'),
+      shopCoinsAmount: document.getElementById('shop-coins-amount'),
       shopTabCar: document.getElementById('shop-tab-car'),
       shopTabTruck: document.getElementById('shop-tab-truck'),
       shopTabTrailer: document.getElementById('shop-tab-trailer'),
       shopPreviewCanvas: document.getElementById('shop-preview-canvas'),
       shopPreviewName: document.getElementById('shop-preview-name'),
-      shopPreviewBadge: document.getElementById('shop-preview-badge'),
       shopGrid: document.getElementById('shop-grid'),
+      shopConfirmModal: document.getElementById('shop-confirm-modal'),
+      shopConfirmThumb: document.getElementById('shop-confirm-thumb'),
+      shopConfirmName: document.getElementById('shop-confirm-name'),
+      shopConfirmDesc: document.getElementById('shop-confirm-desc'),
+      shopConfirmCoinIcon: document.getElementById('shop-confirm-coin-icon'),
+      shopConfirmPrice: document.getElementById('shop-confirm-price'),
+      shopConfirmBalance: document.getElementById('shop-confirm-balance'),
+      shopConfirmCancel: document.getElementById('shop-confirm-cancel'),
+      shopConfirmClose: document.getElementById('shop-confirm-close'),
+      shopConfirmBuy: document.getElementById('shop-confirm-buy'),
       victoryModal: document.getElementById('victory-modal'),
       victoryStars: document.getElementById('victory-stars'),
       victoryTitle: document.getElementById('victory-title'),
       victorySub: document.getElementById('victory-subtitle'),
       victoryBadges: document.getElementById('victory-badges'),
+      vPointsEarned: document.getElementById('v-points-earned'),
+      vPointsMeta: document.getElementById('v-points-meta'),
+      vPointsBreakdown: document.getElementById('v-points-breakdown'),
       vCoinsEarned: document.getElementById('v-coins-earned'),
       vCoinsWallet: document.getElementById('v-coins-wallet'),
-      vCoinsBreakdown: document.getElementById('v-coins-breakdown'),
       vTime: document.getElementById('v-time'),
       vTimePar: document.getElementById('v-time-par'),
       vAlign: document.getElementById('v-align'),
@@ -299,27 +308,66 @@ class ParkItGame {
       victoryLbRank: document.getElementById('victory-lb-rank'),
       victoryLbStreak: document.getElementById('victory-lb-streak'),
       victoryLbRows: document.getElementById('victory-lb-rows'),
+      btnVictoryRetry: document.getElementById('btn-victory-retry'),
       btnVictoryNext: document.getElementById('btn-victory-next'),
+      pickCarProgress: document.getElementById('pick-car-progress'),
+      pickTruckProgress: document.getElementById('pick-truck-progress'),
+      menuScrollFeaturedBtn: document.getElementById('menu-scroll-featured-btn'),
+      menuFeaturedDaily: document.getElementById('menu-featured-daily'),
+      featuredCarCard: document.getElementById('featured-car-card'),
+      featuredTruckCard: document.getElementById('featured-truck-card'),
+      featuredCarTitle: document.getElementById('featured-car-title'),
+      featuredCarMeta: document.getElementById('featured-car-meta'),
+      featuredCarImg: document.getElementById('featured-car-img'),
+      featuredCarProgress: document.getElementById('featured-car-progress'),
+      featuredCarTotal: document.getElementById('featured-car-total'),
+      featuredCarPlayBtn: document.getElementById('featured-car-play-btn'),
+      featuredTruckTitle: document.getElementById('featured-truck-title'),
+      featuredTruckMeta: document.getElementById('featured-truck-meta'),
+      featuredTruckImg: document.getElementById('featured-truck-img'),
+      featuredTruckProgress: document.getElementById('featured-truck-progress'),
+      featuredTruckTotal: document.getElementById('featured-truck-total'),
+      featuredTruckPlayBtn: document.getElementById('featured-truck-play-btn'),
+      mapExplorerHud: document.getElementById('map-explorer-hud'),
+      explorerTabCar: document.getElementById('explorer-tab-car'),
+      explorerTabTruck: document.getElementById('explorer-tab-truck'),
+      explorerMapTitle: document.getElementById('explorer-map-title'),
+      explorerMapMeta: document.getElementById('explorer-map-meta'),
+      explorerViewToggle: document.getElementById('explorer-view-toggle'),
+      explorerPlayBtn: document.getElementById('explorer-play-btn'),
       toastMsg: document.getElementById('toast-msg'),
     };
+
+    this.inMapExplorer = false;
+    this.explorerModeId = 'car';
+    this.explorerTopDown = false;
+    this.levelsFilter = 'all';
+    this.lbScope = 'daily';
+    this._featuredPreviewCacheKey = null;
+    this._featuredPreviewUrls = { car: null, truck: null };
+    this._featuredPreviewDirty = { car: false, truck: false };
+    this._featuredRefreshTimer = null;
+    this._pendingPurchase = null;
+    this._canvasPanMode = false;
+    this._pinchLastMid = null;
 
     this._bindEvents();
     this._syncSettingsUI();
     this._updateMenuUI();
 
-    // Load today's Daily Car lot as the live animated 3D menu backdrop!
     this._loadDailyLevel('car', true);
     this.showMainMenu();
 
-    // Hydrate verified Reddit handle, wallet, skins, streak, and records from Devvit Redis backend
-    this._hydrateFromBackend();
+    const pendingLaunch = consumePendingLaunch();
+    if (pendingLaunch?.action === 'play_menu') {
+      this._showMenuPlay();
+    } else if (pendingLaunch?.action === 'daily') {
+      this.startDaily(pendingLaunch.modeId || 'car');
+    } else if (pendingLaunch?.action === 'explorer') {
+      this._openMapExplorer(pendingLaunch.modeId || 'car');
+    }
 
-    // Update midnight UTC countdown every second
-    setInterval(() => {
-      if (this.inMenu) {
-        this.dom.menuCountdown.textContent = getTimeUntilNextUTCDay();
-      }
-    }, 1000);
+    this._hydrateFromBackend();
 
     this.lastFrame = performance.now();
     this.simTime = 0;
@@ -331,8 +379,17 @@ class ParkItGame {
     if (!data?.ok) return;
 
     if (data.economy) {
+      const prevEq = { ...this.economy.equipped };
       applyServerEconomy(this.economy, data.economy);
       this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
+      if (this.economy.equipped.car !== prevEq.car) this._featuredPreviewDirty.car = true;
+      if (
+        this.economy.equipped.truck !== prevEq.truck ||
+        this.economy.equipped.trailer !== prevEq.trailer
+      ) {
+        this._featuredPreviewDirty.truck = true;
+      }
+      this._scheduleFeaturedPreviewRefresh();
     }
 
     if (data.records && typeof data.records === 'object') {
@@ -413,80 +470,290 @@ class ParkItGame {
   }
 
   showMainMenu() {
+    if (!this.inMenu && this.isDailySession && !this.completed && this.timerRunning && this.elapsed > 0.5) {
+      consumeDailyAbortedAttempt(this.modeId, this.todayKey).then(() => {
+        this._updateMenuUI();
+      });
+    }
     this.inMenu = true;
     this.timerRunning = false;
     this._resetAllInputs();
     this._hideAllModals();
-    this.sound.updateEngine(0, false);
     this._updateMenuUI();
     this._showMenuHome();
+    this.inMapExplorer = false;
+    this.gameScene.setFreeExploreMode(false);
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.add('hidden');
     this.dom.gameHud.classList.add('hidden');
     this.dom.mainMenu.classList.remove('hidden');
+    this.dom.mainMenu.scrollTop = 0;
+    this._ensureFeatured3DPreviews();
+  }
+
+  _formatDailyProgressLabel(prog) {
+    if (prog.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+      return prog.bestPoints > 0
+        ? `${prog.attemptsUsed}/${MAX_DAILY_ATTEMPTS} Done · Best ${prog.bestPoints} pts`
+        : `${prog.attemptsUsed}/${MAX_DAILY_ATTEMPTS} Attempts Used`;
+    }
+    if (prog.attemptsUsed > 0) {
+      return prog.bestPoints > 0
+        ? `${prog.attemptsUsed}/${MAX_DAILY_ATTEMPTS} · Best ${prog.bestPoints} pts`
+        : `${prog.attemptsUsed}/${MAX_DAILY_ATTEMPTS} Attempts`;
+    }
+    return `0/${MAX_DAILY_ATTEMPTS} Attempts`;
+  }
+
+  _updateFeaturedDailyMaps() {
+    const carDaily = generateDailyLevel('car', this.todayKey);
+    const truckDaily = generateDailyLevel('truck', this.todayKey);
+    this._dailyCarPreviewLevel = carDaily;
+    this._dailyTruckPreviewLevel = truckDaily;
+
+    const carProg = getDailyProgress('car', this.todayKey);
+    const truckProg = getDailyProgress('truck', this.todayKey);
+    const totals = getPlayerTotals();
+
+    if (this.dom.featuredCarTitle) this.dom.featuredCarTitle.textContent = carDaily.name;
+    if (this.dom.featuredCarMeta) this.dom.featuredCarMeta.textContent = carDaily.difficulty;
+    if (this.dom.featuredCarProgress) {
+      this.dom.featuredCarProgress.textContent = this._formatDailyProgressLabel(carProg);
+      this.dom.featuredCarProgress.className = `featured-progress-pill mono${
+        carProg.attemptsUsed >= MAX_DAILY_ATTEMPTS
+          ? ' is-done'
+          : carProg.attemptsUsed > 0
+            ? ' has-progress'
+            : ''
+      }`;
+    }
+    if (this.dom.featuredCarTotal) {
+      this.dom.featuredCarTotal.textContent = `Total ${totals.car.totalPoints.toLocaleString()} pts`;
+    }
+    if (this.dom.featuredCarPlayBtn) {
+      const rem = MAX_DAILY_ATTEMPTS - carProg.attemptsUsed;
+      this.dom.featuredCarPlayBtn.textContent =
+        rem <= 0
+          ? 'View Daily Car Score'
+          : carProg.attemptsUsed > 0
+            ? `Play Daily Car (${rem} left)`
+            : 'Play Daily Car';
+    }
+
+    if (this.dom.featuredTruckTitle) this.dom.featuredTruckTitle.textContent = truckDaily.name;
+    if (this.dom.featuredTruckMeta) this.dom.featuredTruckMeta.textContent = truckDaily.difficulty;
+    if (this.dom.featuredTruckProgress) {
+      this.dom.featuredTruckProgress.textContent = this._formatDailyProgressLabel(truckProg);
+      this.dom.featuredTruckProgress.className = `featured-progress-pill mono${
+        truckProg.attemptsUsed >= MAX_DAILY_ATTEMPTS
+          ? ' is-done'
+          : truckProg.attemptsUsed > 0
+            ? ' has-progress'
+            : ''
+      }`;
+    }
+    if (this.dom.featuredTruckTotal) {
+      this.dom.featuredTruckTotal.textContent = `Total ${totals.truck.totalPoints.toLocaleString()} pts`;
+    }
+    if (this.dom.featuredTruckPlayBtn) {
+      const rem = MAX_DAILY_ATTEMPTS - truckProg.attemptsUsed;
+      this.dom.featuredTruckPlayBtn.textContent =
+        rem <= 0
+          ? 'View Daily Truck Score'
+          : truckProg.attemptsUsed > 0
+            ? `Play Daily Truck (${rem} left)`
+            : 'Play Daily Truck';
+    }
+  }
+
+  _ensureFeatured3DPreviews(onlyMode = null) {
+    if (!this.inMenu || this.inMapExplorer) return;
+    const needCar =
+      onlyMode === 'car'
+        ? true
+        : onlyMode === 'truck'
+          ? false
+          : this._featuredPreviewCacheKey !== this.todayKey || !this._featuredPreviewUrls.car || this._featuredPreviewDirty.car;
+    const needTruck =
+      onlyMode === 'truck'
+        ? true
+        : onlyMode === 'car'
+          ? false
+          : this._featuredPreviewCacheKey !== this.todayKey || !this._featuredPreviewUrls.truck || this._featuredPreviewDirty.truck;
+
+    if (!needCar && !needTruck) {
+      if (this.dom.featuredCarImg && this.dom.featuredCarImg.src !== this._featuredPreviewUrls.car) {
+        this.dom.featuredCarImg.src = this._featuredPreviewUrls.car;
+      }
+      if (this.dom.featuredTruckImg && this.dom.featuredTruckImg.src !== this._featuredPreviewUrls.truck) {
+        this.dom.featuredTruckImg.src = this._featuredPreviewUrls.truck;
+      }
+      return;
+    }
+
+    if (needTruck) {
+      this._loadDailyLevel('truck', true);
+      const truckUrl = this.gameScene.captureCurrentLevelOverview(this.level, this.car);
+      this._featuredPreviewUrls.truck = truckUrl;
+      this._featuredPreviewDirty.truck = false;
+      if (truckUrl && this.dom.featuredTruckImg) this.dom.featuredTruckImg.src = truckUrl;
+    }
+
+    if (needCar || this.modeId !== 'car') {
+      this._loadDailyLevel('car', true);
+      if (needCar) {
+        const carUrl = this.gameScene.captureCurrentLevelOverview(this.level, this.car);
+        this._featuredPreviewUrls.car = carUrl;
+        this._featuredPreviewDirty.car = false;
+        if (carUrl && this.dom.featuredCarImg) this.dom.featuredCarImg.src = carUrl;
+      }
+    }
+
+    this._featuredPreviewCacheKey = this.todayKey;
+  }
+
+  _scheduleFeaturedPreviewRefresh() {
+    if (!this.inMenu || this.inMapExplorer) return;
+    if (!this._featuredPreviewDirty.car && !this._featuredPreviewDirty.truck) return;
+    clearTimeout(this._featuredRefreshTimer);
+    this._featuredRefreshTimer = setTimeout(() => {
+      this._featuredRefreshTimer = null;
+      if (!this.inMenu || this.inMapExplorer || this._isModalOpen()) return;
+      this._ensureFeatured3DPreviews();
+    }, 60);
+  }
+
+  _openMapExplorer(modeId) {
+    this._hideAllModals();
+    this._resetAllInputs();
+    this.inMenu = true;
+    this.inMapExplorer = true;
+    this.explorerModeId = modeId === 'truck' ? 'truck' : 'car';
+    this.explorerTopDown = false;
+    const isTruck = this.explorerModeId === 'truck';
+
+    this._loadDailyLevel(this.explorerModeId, true);
+    this.gameScene.setFreeExploreMode(true, this.level);
+
+    if (this.dom.explorerTabCar) this.dom.explorerTabCar.classList.toggle('active', !isTruck);
+    if (this.dom.explorerTabTruck) this.dom.explorerTabTruck.classList.toggle('active', isTruck);
+    if (this.dom.explorerMapTitle) this.dom.explorerMapTitle.textContent = this.level.name;
+    if (this.dom.explorerMapMeta) {
+      this.dom.explorerMapMeta.textContent = this.level.difficulty;
+    }
+    if (this.dom.explorerViewToggle) {
+      this.dom.explorerViewToggle.textContent = 'Top View';
+      this.dom.explorerViewToggle.classList.remove('active');
+    }
+    if (this.dom.explorerPlayBtn) {
+      const prog = getDailyProgress(this.explorerModeId, this.todayKey);
+      const rem = MAX_DAILY_ATTEMPTS - prog.attemptsUsed;
+      const modeLabel = isTruck ? 'Daily Truck' : 'Daily Car';
+      this.dom.explorerPlayBtn.textContent =
+        rem <= 0
+          ? `View ${modeLabel} Score`
+          : prog.attemptsUsed > 0
+            ? `Play ${modeLabel} (${rem} left)`
+            : `Play ${modeLabel}`;
+      this.dom.explorerPlayBtn.className = isTruck
+        ? 'menu-btn menu-btn-gold explorer-play-btn'
+        : 'menu-btn menu-btn-hero explorer-play-btn';
+    }
+
+    this.dom.mainMenu.classList.add('hidden');
+    this.dom.gameHud.classList.add('hidden');
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.remove('hidden');
+  }
+
+  _closeMapExplorer(scrollToFeatured = true) {
+    this.inMapExplorer = false;
+    this._resetAllInputs();
+    this.gameScene.setFreeExploreMode(false);
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.add('hidden');
+    this.dom.mainMenu.classList.remove('hidden');
+    if (scrollToFeatured && this.dom.menuFeaturedDaily) {
+      this.dom.menuFeaturedDaily.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
   }
 
   _showMenuHome() {
+    this.dom.menuPlayView.classList.add('hidden');
     this.dom.menuModeView.classList.add('hidden');
+    this.dom.menuPracticeTypeView.classList.add('hidden');
     this.dom.menuHomeView.classList.remove('hidden');
   }
 
+  _showMenuPlay() {
+    this.dom.menuHomeView.classList.add('hidden');
+    this.dom.menuModeView.classList.add('hidden');
+    this.dom.menuPracticeTypeView.classList.add('hidden');
+    this.dom.menuPlayView.classList.remove('hidden');
+  }
+
   _showMenuModePicker(flow) {
-    this.menuFlow = flow === 'practice' ? 'practice' : flow === 'freeroam' ? 'freeroam' : 'play';
+    this.menuFlow = flow === 'practice' ? 'practice' : 'play';
     this._updateMenuPickerUI();
     this.dom.menuHomeView.classList.add('hidden');
+    this.dom.menuPlayView.classList.add('hidden');
+    this.dom.menuPracticeTypeView.classList.add('hidden');
     this.dom.menuModeView.classList.remove('hidden');
   }
 
+  _showMenuPracticeType(vehicleMode) {
+    this.practiceVehicle = vehicleMode === 'truck' ? 'truck' : 'car';
+    this.dom.menuPracticeVehicleCrumb.textContent = this.practiceVehicle === 'truck' ? 'Truck' : 'Car';
+    this.dom.menuPracticeLotsBtn.textContent =
+      this.practiceVehicle === 'truck' ? 'Freight Docks' : 'Parking Lots';
+    this.dom.menuHomeView.classList.add('hidden');
+    this.dom.menuPlayView.classList.add('hidden');
+    this.dom.menuModeView.classList.add('hidden');
+    this.dom.menuPracticeTypeView.classList.remove('hidden');
+  }
+
   _updateMenuPickerUI() {
-    if (this.menuFlow === 'play') {
-      this.dom.menuModeTitle.textContent = 'Play — Choose Vehicle';
-      this.dom.pickCarChip.textContent = 'DAILY CAR';
-      this.dom.pickTruckChip.textContent = 'DAILY TRUCK';
-
-      const dailyCarPreview = generateDailyLevel('car', this.todayKey);
-      const dailyTruckPreview = generateDailyLevel('truck', this.todayKey);
-      const carRes = getPlayerDailyResult('car', this.todayKey);
-      const truckRes = getPlayerDailyResult('truck', this.todayKey);
-
-      this.dom.pickCarSub.textContent = carRes
-        ? `Best ${formatTime(carRes.totalTime)} · ${carRes.alignPct}%`
-        : `Par ${dailyCarPreview.parTime}s`;
-      this.dom.pickTruckSub.textContent = truckRes
-        ? `Best ${formatTime(truckRes.totalTime)} · ${truckRes.alignPct}%`
-        : `Par ${dailyTruckPreview.parTime}s`;
-    } else if (this.menuFlow === 'freeroam') {
-      this.dom.menuModeTitle.textContent = 'Free Roam — Downtown City';
-      this.dom.pickCarChip.textContent = 'OPEN CITY';
-      this.dom.pickTruckChip.textContent = 'OPEN CITY';
-      this.dom.pickCarSub.textContent = '8 Street & Plaza Spots';
-      this.dom.pickTruckSub.textContent = '4 Freight & Dock Bays';
-    } else {
-      this.dom.menuModeTitle.textContent = 'Practice — Choose Vehicle';
-      this.dom.pickCarChip.textContent = '6 LOTS';
-      this.dom.pickTruckChip.textContent = '4 DOCKS';
-
-      const calc = (modeId) => {
-        const lvs = MODES[modeId].levels;
-        let earned = 0;
-        for (const lv of lvs) {
-          const rec = this.records[this._recordKey(modeId, lv.id)];
-          if (rec) earned += rec.stars || 0;
-        }
-        return `${earned} / ${lvs.length * 3} Stars`;
-      };
-      this.dom.pickCarSub.textContent = calc('car');
-      this.dom.pickTruckSub.textContent = calc('truck');
+    const isPractice = this.menuFlow === 'practice';
+    this.dom.menuModeTitle.textContent = isPractice ? 'Practice' : 'Daily Challenge';
+    if (this.dom.pickCarProgress && this.dom.pickTruckProgress) {
+      if (isPractice) {
+        this.dom.pickCarProgress.classList.add('hidden');
+        this.dom.pickTruckProgress.classList.add('hidden');
+      } else {
+        const carProg = getDailyProgress('car', this.todayKey);
+        const truckProg = getDailyProgress('truck', this.todayKey);
+        this.dom.pickCarProgress.textContent = this._formatDailyProgressLabel(carProg);
+        this.dom.pickTruckProgress.textContent = this._formatDailyProgressLabel(truckProg);
+        this.dom.pickCarProgress.classList.remove('hidden');
+        this.dom.pickTruckProgress.classList.remove('hidden');
+      }
     }
   }
 
   startDaily(modeId) {
+    const mode = modeId === 'truck' ? 'truck' : 'car';
+    this.todayKey = getTodayUTCKey();
+    const prog = getDailyProgress(mode, this.todayKey);
+    if (prog.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+      const label = mode === 'truck' ? 'Daily Truck' : 'Daily Car';
+      this._showToast(
+        prog.bestPoints > 0
+          ? `All ${MAX_DAILY_ATTEMPTS} ${label} attempts used · Best ${prog.bestPoints} pts`
+          : `All ${MAX_DAILY_ATTEMPTS} ${label} attempts used today`
+      );
+      this._openLeaderboardModal(mode, 'daily');
+      return;
+    }
+
     this.inMenu = false;
+    this.inMapExplorer = false;
+    this.gameScene.setFreeExploreMode(false);
     this.isFreeRoamSession = false;
+    if (this.dom.mapExplorerHud) this.dom.mapExplorerHud.classList.add('hidden');
     this.dom.mainMenu.classList.add('hidden');
     this.dom.gameHud.classList.remove('hidden');
-    this._loadDailyLevel(modeId, false);
+    this._loadDailyLevel(mode, false);
   }
 
   startMode(modeId, levelIdx = 0) {
+    if (this.modeId !== modeId) this.levelsFilter = 'all';
     this.inMenu = false;
     this.isDailySession = false;
     this.isFreeRoamSession = false;
@@ -496,10 +763,12 @@ class ParkItGame {
   }
 
   startFreeRoam(modeId = 'car') {
+    const nextMode = modeId === 'truck' ? 'truck' : 'car';
+    if (this.modeId !== nextMode) this.levelsFilter = 'all';
     this.inMenu = false;
     this.isDailySession = false;
     this.isFreeRoamSession = true;
-    this.modeId = modeId === 'truck' ? 'truck' : 'car';
+    this.modeId = nextMode;
     this.dom.mainMenu.classList.add('hidden');
     this.dom.gameHud.classList.remove('hidden');
     const frLevel = createFreeRoamLevel(this.modeId);
@@ -508,17 +777,8 @@ class ParkItGame {
 
   _updateMenuUI() {
     this.todayKey = getTodayUTCKey();
-    const dayNum = getDailyNumber(this.todayKey);
-    const theme = getDailyTheme(this.todayKey);
-    const biome = getDailyBiome(this.todayKey, 'car');
-    const streak = getStreakState(this.todayKey);
-
-    this.dom.menuDailyBadge.textContent = `DAILY #${dayNum}`;
-    this.dom.menuDailyTheme.textContent = `${biome.name} · ${theme.name}`;
-    if (this.dom.menuCoinsPill) this.dom.menuCoinsPill.textContent = `${this.economy.coins} COINS`;
-    this.dom.menuStreakPill.textContent = `${streak.count}d Streak`;
-    this.dom.menuCountdown.textContent = getTimeUntilNextUTCDay();
     this._updateMenuPickerUI();
+    this._updateFeaturedDailyMaps();
   }
 
   _loadDailyLevel(modeId, keepMenu = false) {
@@ -532,16 +792,35 @@ class ParkItGame {
 
   loadLevel(index, modeId = this.modeId, keepMenu = false) {
     this.isDailySession = false;
+    this.isFreeRoamSession = false;
     this.modeId = MODES[modeId] ? modeId : 'car';
     const levels = this._getCurrentMode().levels;
     this.levelIndex = ((index % levels.length) + levels.length) % levels.length;
     this._applyLoadedLevel(levels[this.levelIndex], keepMenu);
   }
 
-  _restartCurrent() {
+  async _restartCurrent() {
     if (this.isFreeRoamSession) {
       this.startFreeRoam(this.modeId);
     } else if (this.isDailySession) {
+      if (!this.completed && this.timerRunning && this.elapsed > 0.5) {
+        const updated = await consumeDailyAbortedAttempt(this.modeId, this.todayKey);
+        this._updateMenuUI();
+        if (updated.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+          this._showToast(`All ${MAX_DAILY_ATTEMPTS} daily attempts used today`);
+          this.showMainMenu();
+          this._openLeaderboardModal(this.modeId, 'daily');
+          return;
+        }
+      } else {
+        const prog = getDailyProgress(this.modeId, this.todayKey);
+        if (prog.attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+          this._showToast(`All ${MAX_DAILY_ATTEMPTS} daily attempts used today`);
+          this.showMainMenu();
+          this._openLeaderboardModal(this.modeId, 'daily');
+          return;
+        }
+      }
       this._loadDailyLevel(this.modeId, false);
     } else {
       this.loadLevel(this.levelIndex, this.modeId, false);
@@ -583,10 +862,13 @@ class ParkItGame {
     this.lastAlignPct = 0;
     this.freeRoamCompletedBays = new Set();
     this.freeRoamActiveBayId = null;
+    this._truckWasMoving = false;
+    this._truckWasStopped = true;
+    this._airBrakeStopCd = 0;
+    this._airBrakeGoCd = 0;
     this.freeRoamJustParkedBayId = null;
     this._hudCache = {};
 
-    // Load saved personal-best ghost replay for this stage/daily (skipped in Free Roam)
     const stageKey = this._currentStageKey();
     this.activeGhost = this.isFreeRoamSession ? null : loadGhostRecording(stageKey);
     this.recordingFrames = [];
@@ -624,7 +906,9 @@ class ParkItGame {
       this.dom.difficulty.textContent = 'Open';
       this.dom.difficulty.className = 'level-pill open';
       if (this.dom.parWrap) {
-        this.dom.parWrap.innerHTML = `<strong>${totalSpots} City Spots</strong>`;
+        const spotUnit = lv.isPortFreeRoam ? 'Port Bays' : 'City Spots';
+        this.dom.parWrap.style.display = 'inline';
+        this.dom.parWrap.innerHTML = `<strong>${totalSpots} ${spotUnit}</strong>`;
       }
       if (this.dom.targetLabel) this.dom.targetLabel.textContent = 'SPOTS';
       this.dom.targetTimeVal.textContent = `${this.freeRoamCompletedBays.size} / ${totalSpots}`;
@@ -638,33 +922,46 @@ class ParkItGame {
       this.dom.levelName.textContent = lv.name;
     } else {
       this.dom.modeLabel.textContent = mode.title;
-      this.dom.levelName.textContent = `${lv.id}. ${lv.name}`;
+      this.dom.levelName.textContent = lv.name;
     }
     this.dom.difficulty.textContent = lv.difficulty;
     this.dom.difficulty.className = `level-pill ${lv.difficulty.toLowerCase()}`;
-    if (this.dom.parWrap) {
-      this.dom.parWrap.innerHTML = `Par <strong id="hud-par-time">${lv.parTime}s</strong>`;
-      this.dom.parTime = document.getElementById('hud-par-time');
-    } else {
-      this.dom.parTime.textContent = `${lv.parTime}s`;
-    }
     if (this.dom.targetLabel) this.dom.targetLabel.textContent = 'TARGET';
     this.dom.targetTimeVal.textContent = `${lv.parTime.toFixed(1)}s`;
 
-    const dailyRes = this.isDailySession ? getPlayerDailyResult(this.modeId, this.todayKey) : null;
-    const rec = dailyRes ? { bestTime: dailyRes.totalTime } : this.records[this._recordKey(this.modeId, lv.id)];
-    if (rec) {
-      this.dom.bestDot.style.display = 'inline';
-      this.dom.bestLabel.textContent = `Best ${formatTime(rec.bestTime)}`;
+    if (this.isDailySession) {
+      const prog = getDailyProgress(this.modeId, this.todayKey);
+      const currentAttempt = Math.min(MAX_DAILY_ATTEMPTS, prog.attemptsUsed + (this.completed ? 0 : 1));
+      if (this.dom.parWrap) {
+        this.dom.parWrap.style.display = 'inline';
+        this.dom.parWrap.innerHTML = `Attempt <strong>${currentAttempt}/${MAX_DAILY_ATTEMPTS}</strong>`;
+      }
+      if (prog.bestPoints > 0) {
+        this.dom.bestDot.style.display = 'inline';
+        this.dom.bestLabel.textContent = `Best ${prog.bestPoints} pts`;
+      } else {
+        this.dom.bestDot.style.display = 'none';
+        this.dom.bestLabel.textContent = '';
+      }
     } else {
+      if (this.dom.parWrap) {
+        this.dom.parWrap.style.display = 'none';
+        this.dom.parWrap.textContent = '';
+      }
+      const rec = this.records[this._recordKey(this.modeId, lv.id)];
       this.dom.bestDot.style.display = 'none';
-      this.dom.bestLabel.textContent = '';
+      if (rec) {
+        this.dom.bestLabel.textContent = rec.bestPoints
+          ? `Best ${rec.bestPoints} pts`
+          : `Best ${formatTime(rec.bestTime)}`;
+      } else {
+        this.dom.bestLabel.textContent = '';
+      }
     }
   }
 
   _updateMetricHUD() {
     const cache = this._hudCache || (this._hudCache = {});
-    // Live clock displays raw driving time; bump penalties are shown separately and added at finish!
     const timeStr = formatTime(this.elapsed);
     if (cache.timeStr !== timeStr) {
       cache.timeStr = timeStr;
@@ -729,17 +1026,22 @@ class ParkItGame {
       !this.dom.levelsModal.classList.contains('hidden') ||
       !this.dom.leaderboardModal.classList.contains('hidden') ||
       !this.dom.shopModal.classList.contains('hidden') ||
+      (this.dom.shopConfirmModal && !this.dom.shopConfirmModal.classList.contains('hidden')) ||
       !this.dom.victoryModal.classList.contains('hidden')
     );
   }
 
   _hideAllModals() {
+    const shopWasOpen = !this.dom.shopModal.classList.contains('hidden');
     this.dom.settingsModal.classList.add('hidden');
     this.dom.levelsModal.classList.add('hidden');
     this.dom.leaderboardModal.classList.add('hidden');
     this.dom.shopModal.classList.add('hidden');
+    if (this.dom.shopConfirmModal) this.dom.shopConfirmModal.classList.add('hidden');
+    this._pendingPurchase = null;
     this.dom.victoryModal.classList.add('hidden');
     if (this.shopPreview) this.shopPreview.stop();
+    if (shopWasOpen) this._scheduleFeaturedPreviewRefresh();
   }
 
   _openSettingsModal() {
@@ -751,25 +1053,88 @@ class ParkItGame {
     this.dom.settingsModal.classList.remove('hidden');
   }
 
-  _previewShopItem(category, item) {
+  _ensureShopPreviewStage() {
     if (!this.shopPreview && this.dom.shopPreviewCanvas) {
       this.shopPreview = new ShopPreviewStage(this.dom.shopPreviewCanvas);
     }
-    this.shopPreviewItemId = item.id;
-    const isEquipped = this.economy.equipped[category] === item.id;
-    if (this.dom.shopPreviewName) this.dom.shopPreviewName.textContent = item.name;
-    if (this.dom.shopPreviewBadge) {
-      this.dom.shopPreviewBadge.textContent = isEquipped ? 'EQUIPPED' : '3D PREVIEW';
-      this.dom.shopPreviewBadge.classList.toggle('preview-only', !isEquipped);
+    return this.shopPreview;
+  }
+
+  _getCoinIconUrl() {
+    const stage = this._ensureShopPreviewStage();
+    return stage ? stage.getCoinIconUrl() : '';
+  }
+
+  _formatCoinButtonHtml(price) {
+    const iconUrl = this._getCoinIconUrl();
+    return iconUrl
+      ? `<img class="shop-coin-icon" src="${iconUrl}" alt="" aria-hidden="true" /><span>${price}</span>`
+      : `<span>${price}</span>`;
+  }
+
+  _openShopConfirm(cat, item) {
+    this._pendingPurchase = { cat, item };
+    const coinUrl = this._getCoinIconUrl();
+    const stage = this._ensureShopPreviewStage();
+    const thumbUrl = stage ? stage.getCachedThumbnail(cat, item) : '';
+    const remaining = Math.max(0, this.economy.coins - item.price);
+
+    if (this.dom.shopConfirmThumb) {
+      this.dom.shopConfirmThumb.src = thumbUrl;
     }
+    if (this.dom.shopConfirmName) this.dom.shopConfirmName.textContent = item.name;
+    if (this.dom.shopConfirmDesc) this.dom.shopConfirmDesc.textContent = item.desc;
+    if (this.dom.shopConfirmCoinIcon && coinUrl) this.dom.shopConfirmCoinIcon.src = coinUrl;
+    if (this.dom.shopConfirmPrice) this.dom.shopConfirmPrice.textContent = String(item.price);
+    if (this.dom.shopConfirmBalance) {
+      this.dom.shopConfirmBalance.textContent = `After purchase: ${remaining.toLocaleString()} coins`;
+    }
+    if (this.dom.shopConfirmModal) {
+      this.dom.shopConfirmModal.classList.remove('hidden');
+    }
+  }
+
+  _closeShopConfirm() {
+    this._pendingPurchase = null;
+    if (this.dom.shopConfirmModal) {
+      this.dom.shopConfirmModal.classList.add('hidden');
+    }
+  }
+
+  _confirmPendingPurchase() {
+    if (!this._pendingPurchase) return;
+    const { cat, item } = this._pendingPurchase;
+    this._closeShopConfirm();
+
+    const res = purchaseOrEquipSkin(this.economy, cat, item.id);
+    if (!res.ok) {
+      this._showToast(`Need ${res.needed} more coins`);
+      return;
+    }
+
+    this._syncShopCardsState();
+    this._showToast(`Purchased ${res.skin.name}`);
+
+    syncShopEquip({ category: cat, skinId: item.id }).then((srv) => {
+      if (srv?.synced && srv.economy) {
+        applyServerEconomy(this.economy, srv.economy);
+        this._syncShopCardsState();
+      }
+    });
+  }
+
+  _previewShopItem(category, item) {
+    const stage = this._ensureShopPreviewStage();
+    this.shopPreviewItemId = item.id;
+    if (this.dom.shopPreviewName) this.dom.shopPreviewName.textContent = item.name;
     if (this.dom.shopGrid) {
       this.dom.shopGrid.querySelectorAll('.shop-item').forEach((el) => {
         el.classList.toggle('previewing', el.dataset.itemId === item.id);
       });
     }
-    if (this.shopPreview) {
-      this.shopPreview.showItem(category, item);
-      this.shopPreview.start();
+    if (stage) {
+      stage.showItem(category, item);
+      stage.start();
     }
   }
 
@@ -779,7 +1144,9 @@ class ParkItGame {
     const items = SHOP_CATALOG[cat] || [];
     const owned = this.economy.owned[cat] || [];
     const equippedId = this.economy.equipped[cat];
-    this.dom.shopCoinsVal.textContent = `${this.economy.coins} COINS`;
+    if (this.dom.shopCoinsAmount) {
+      this.dom.shopCoinsAmount.textContent = this.economy.coins.toLocaleString();
+    }
 
     this.dom.shopGrid.querySelectorAll('.shop-item').forEach((card) => {
       const id = card.dataset.itemId;
@@ -803,23 +1170,17 @@ class ParkItGame {
           btn.className = 'shop-action-btn is-equipped';
           btn.textContent = 'Equipped';
           btn.disabled = true;
-        } else if (isOwned || DEV_FREE_SKINS) {
+        } else if (isOwned) {
           btn.className = 'shop-action-btn equip';
-          btn.textContent = isOwned ? 'Equip' : 'Equip';
+          btn.textContent = 'Equip';
           btn.disabled = false;
         } else {
           btn.className = `shop-action-btn ${canAfford ? 'buy' : 'buy locked'}`;
-          btn.textContent = `${item.price}`;
+          btn.innerHTML = this._formatCoinButtonHtml(item.price);
           btn.disabled = false;
         }
       }
     });
-
-    if (this.dom.shopPreviewBadge && this.shopPreviewItemId) {
-      const isEq = equippedId === this.shopPreviewItemId;
-      this.dom.shopPreviewBadge.textContent = isEq ? 'EQUIPPED' : '3D PREVIEW';
-      this.dom.shopPreviewBadge.classList.toggle('preview-only', !isEq);
-    }
   }
 
   _openShopModal(tab = this.shopTab, focusItemId = null) {
@@ -831,7 +1192,17 @@ class ParkItGame {
     this.dom.shopTabCar.classList.toggle('active', this.shopTab === 'car');
     this.dom.shopTabTruck.classList.toggle('active', this.shopTab === 'truck');
     this.dom.shopTabTrailer.classList.toggle('active', this.shopTab === 'trailer');
-    this.dom.shopCoinsVal.textContent = `${this.economy.coins} COINS`;
+
+    const stage = this._ensureShopPreviewStage();
+    if (stage) stage.clearThumbQueue();
+
+    const coinUrl = this._getCoinIconUrl();
+    if (this.dom.shopHeaderCoinIcon && coinUrl && this.dom.shopHeaderCoinIcon.src !== coinUrl) {
+      this.dom.shopHeaderCoinIcon.src = coinUrl;
+    }
+    if (this.dom.shopCoinsAmount) {
+      this.dom.shopCoinsAmount.textContent = this.economy.coins.toLocaleString();
+    }
 
     const items = SHOP_CATALOG[this.shopTab];
     const owned = this.economy.owned[this.shopTab];
@@ -840,10 +1211,6 @@ class ParkItGame {
       items.find((it) => it.id === focusItemId) ||
       items.find((it) => it.id === equippedId) ||
       items[0];
-
-    if (!this.shopPreview && this.dom.shopPreviewCanvas) {
-      this.shopPreview = new ShopPreviewStage(this.dom.shopPreviewCanvas);
-    }
 
     this.dom.shopGrid.innerHTML = '';
     const frag = document.createDocumentFragment();
@@ -858,16 +1225,16 @@ class ParkItGame {
       card.title = `${item.name} — ${item.desc}`;
 
       let btnClass = 'shop-action-btn ';
-      let btnText = '';
+      let btnInner = '';
       if (isEquipped) {
         btnClass += 'is-equipped';
-        btnText = 'Equipped';
-      } else if (isOwned || DEV_FREE_SKINS) {
+        btnInner = 'Equipped';
+      } else if (isOwned) {
         btnClass += 'equip';
-        btnText = 'Equip';
+        btnInner = 'Equip';
       } else {
         btnClass += canAfford ? 'buy' : 'buy locked';
-        btnText = `${item.price}`;
+        btnInner = this._formatCoinButtonHtml(item.price);
       }
 
       card.innerHTML = `
@@ -876,21 +1243,18 @@ class ParkItGame {
           <img class="shop-thumb-img" alt="${item.name}" draggable="false" />
         </div>
         <div class="shop-item-name">${item.name}</div>
-        <button class="${btnClass}" type="button" ${isEquipped ? 'disabled' : ''}>${btnText}</button>
+        <button class="${btnClass}" type="button" ${isEquipped ? 'disabled' : ''}>${btnInner}</button>
       `;
 
       const thumbImg = card.querySelector('.shop-thumb-img');
-      if (this.shopPreview && thumbImg) {
+      if (stage && thumbImg) {
         const catForThumb = this.shopTab;
-        this.shopPreview.requestThumbnail(catForThumb, item, (url) => {
-          if (thumbImg.isConnected || card.parentNode) {
-            thumbImg.src = url;
-            thumbImg.classList.add('loaded');
-          }
+        stage.requestThumbnail(catForThumb, item, (url) => {
+          thumbImg.src = url;
+          thumbImg.classList.add('loaded');
         });
       }
 
-      // Clicking or hovering an icon tile previews that cached 3D model live on the turntable
       card.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         this._previewShopItem(this.shopTab, item);
@@ -905,27 +1269,29 @@ class ParkItGame {
       btn.addEventListener('click', () => {
         this.sound.unlock();
         const cat = this.shopTab;
-        const res = purchaseOrEquipSkin(this.economy, cat, item.id);
-        if (!res.ok) {
-          this._showToast(`Need ${res.needed} more coins`);
+        const ownedList = this.economy.owned[cat] || [];
+        if (!ownedList.includes(item.id)) {
+          this._previewShopItem(cat, item);
+          if (this.economy.coins < item.price) {
+            this._showToast(`Need ${item.price - this.economy.coins} more coins`);
+            return;
+          }
+          this._openShopConfirm(cat, item);
           return;
         }
-        this.gameScene.applyPlayerSkins(getEquippedSkins(this.economy));
-        this.sound.playTurnTick(res.action === 'purchased' ? 6 : 3);
-        this._updateMenuUI();
+
+        const res = purchaseOrEquipSkin(this.economy, cat, item.id);
+        if (!res.ok) return;
+
+        this.gameScene.applyPlayerSkins({ [cat]: res.skin });
+        this._featuredPreviewDirty[cat === 'car' ? 'car' : 'truck'] = true;
         this._previewShopItem(cat, item);
         this._syncShopCardsState();
-        this._showToast(
-          res.action === 'purchased'
-            ? `Unlocked ${res.skin.name}`
-            : `Equipped ${res.skin.name}`
-        );
+        this._showToast(`Equipped ${res.skin.name}`);
 
-        // Persist equip/purchase to Devvit Redis backend in background
         syncShopEquip({ category: cat, skinId: item.id }).then((srv) => {
           if (srv?.synced && srv.economy) {
             applyServerEconomy(this.economy, srv.economy);
-            this._updateMenuUI();
             this._syncShopCardsState();
           }
         });
@@ -937,145 +1303,192 @@ class ParkItGame {
 
     this.dom.shopModal.classList.remove('hidden');
     if (initialPreviewItem) {
-      // Wait 1 frame so the unhidden preview box has real layout dimensions before sizing WebGL
       requestAnimationFrame(() => this._previewShopItem(this.shopTab, initialPreviewItem));
     }
   }
 
-  _renderLeaderboardRows(board) {
+  _renderLeaderboardRows(board, scope = this.lbScope) {
     this.dom.lbList.innerHTML = '';
+    if (!Array.isArray(board) || board.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lb-empty';
+      empty.textContent =
+        scope === 'total'
+          ? 'No cumulative scores yet. Complete a Daily Challenge to claim #1.'
+          : 'No scores yet today. Be the first on the board!';
+      this.dom.lbList.appendChild(empty);
+      return;
+    }
     board.forEach((entry, i) => {
       const row = document.createElement('div');
       row.className = `lb-row${entry.isPlayer ? ' is-me' : ''}`;
-      row.innerHTML = `
-        <div class="lb-left">
-          <span class="lb-rank">#${i + 1}</span>
-          <span class="lb-user">${entry.username}</span>
-        </div>
-        <div class="lb-right">
-          <span class="lb-meta">${entry.alignPct}% · ${entry.bumps}B</span>
-          <span class="lb-time">${formatTime(entry.totalTime)}</span>
-        </div>
-      `;
+      if (scope === 'total') {
+        const days = entry.daysPlayed || 1;
+        row.innerHTML = `
+          <div class="lb-left">
+            <span class="lb-rank">#${i + 1}</span>
+            <span class="lb-user">${entry.username}</span>
+          </div>
+          <div class="lb-right">
+            <span class="lb-meta">${days} ${days === 1 ? 'daily' : 'dailies'}</span>
+            <span class="lb-time">${(entry.totalPoints || 0).toLocaleString()} pts</span>
+          </div>
+        `;
+      } else {
+        row.innerHTML = `
+          <div class="lb-left">
+            <span class="lb-rank">#${i + 1}</span>
+            <span class="lb-user">${entry.username}</span>
+          </div>
+          <div class="lb-right">
+            <span class="lb-meta">${formatTime(entry.totalTime)} · ${entry.alignPct}%</span>
+            <span class="lb-time">${(entry.points || 0).toLocaleString()} pts</span>
+          </div>
+        `;
+      }
       this.dom.lbList.appendChild(row);
     });
   }
 
-  _openLeaderboardModal(modeId = this.lbTabMode) {
+  _openLeaderboardModal(modeId = this.lbTabMode, scope = this.lbScope) {
     this._hideAllModals();
     this.lbTabMode = modeId === 'truck' ? 'truck' : 'car';
+    this.lbScope = scope === 'total' ? 'total' : 'daily';
+
+    this.dom.lbScopeDaily?.classList.toggle('active', this.lbScope === 'daily');
+    this.dom.lbScopeTotal?.classList.toggle('active', this.lbScope === 'total');
     this.dom.lbTabCar.classList.toggle('active', this.lbTabMode === 'car');
     this.dom.lbTabTruck.classList.toggle('active', this.lbTabMode === 'truck');
 
     const requestedMode = this.lbTabMode;
-    const dailyLv = generateDailyLevel(requestedMode, this.todayKey);
-    const localBoard = getDailyLeaderboard(requestedMode, dailyLv.parTime, this.todayKey);
-    this._renderLeaderboardRows(localBoard);
-    this.dom.leaderboardModal.classList.remove('hidden');
+    const requestedScope = this.lbScope;
+    const modeLabel = requestedMode === 'truck' ? 'Truck' : 'Car';
+    const prog = getDailyProgress(requestedMode, this.todayKey);
+    const totals = getPlayerTotals()[requestedMode];
+    const rem = MAX_DAILY_ATTEMPTS - prog.attemptsUsed;
 
-    // Hydrate live Redis leaderboard rows from backend
-    fetchDailyLeaderboard(requestedMode, dailyLv.parTime, this.todayKey).then((res) => {
-      if (
-        res?.synced &&
-        this.lbTabMode === requestedMode &&
-        !this.dom.leaderboardModal.classList.contains('hidden')
-      ) {
-        this._renderLeaderboardRows(res.entries);
+    if (this.dom.lbModalSub) {
+      this.dom.lbModalSub.textContent =
+        requestedScope === 'total'
+          ? `Cumulative ${modeLabel} points across all Daily Challenges.`
+          : `Today's best ${modeLabel} score (max ${MAX_DAILY_ATTEMPTS} attempts).`;
+    }
+    if (this.dom.lbProgressBanner) {
+      if (requestedScope === 'total') {
+        this.dom.lbProgressBanner.textContent = `Your ${modeLabel} Total: ${totals.totalPoints.toLocaleString()} pts · ${totals.daysPlayed} ${totals.daysPlayed === 1 ? 'Daily' : 'Dailies'}`;
+      } else {
+        this.dom.lbProgressBanner.textContent = `Today (${modeLabel}): ${this._formatDailyProgressLabel(prog)}`;
       }
-    });
+    }
+    if (this.dom.lbPlayBtn) {
+      if (rem <= 0) {
+        this.dom.lbPlayBtn.textContent = `All ${MAX_DAILY_ATTEMPTS} ${modeLabel} Attempts Used`;
+        this.dom.lbPlayBtn.disabled = true;
+      } else {
+        this.dom.lbPlayBtn.textContent =
+          prog.attemptsUsed > 0
+            ? `Play Daily ${modeLabel} (${rem} left)`
+            : `Play Daily ${modeLabel}`;
+        this.dom.lbPlayBtn.disabled = false;
+      }
+    }
+
+    if (requestedScope === 'total') {
+      const localBoard = getTotalLeaderboard(requestedMode);
+      this._renderLeaderboardRows(localBoard, 'total');
+      this.dom.leaderboardModal.classList.remove('hidden');
+
+      fetchTotalLeaderboard(requestedMode).then((res) => {
+        if (
+          res?.synced &&
+          this.lbTabMode === requestedMode &&
+          this.lbScope === 'total' &&
+          !this.dom.leaderboardModal.classList.contains('hidden')
+        ) {
+          this._renderLeaderboardRows(res.entries, 'total');
+        }
+      });
+    } else {
+      const dailyLv = generateDailyLevel(requestedMode, this.todayKey);
+      const localBoard = getDailyLeaderboard(requestedMode, dailyLv.parTime, this.todayKey);
+      this._renderLeaderboardRows(localBoard, 'daily');
+      this.dom.leaderboardModal.classList.remove('hidden');
+
+      fetchDailyLeaderboard(requestedMode, dailyLv.parTime, this.todayKey).then((res) => {
+        if (
+          res?.synced &&
+          this.lbTabMode === requestedMode &&
+          this.lbScope === 'daily' &&
+          !this.dom.leaderboardModal.classList.contains('hidden')
+        ) {
+          this._renderLeaderboardRows(res.entries, 'daily');
+        }
+      });
+    }
   }
 
-  _openLevelsModal() {
+  _openLevelsModal(filter = this.levelsFilter || 'all') {
     if (this.isDailySession) {
       this._openLeaderboardModal(this.modeId);
       return;
     }
     this._hideAllModals();
+    this.levelsFilter = filter;
 
-    if (this.isFreeRoamSession) {
-      this.dom.levelsModalTitle.textContent = 'Free Roam — Downtown City';
-      this.dom.levelsGrid.innerHTML = '';
-
-      const frChoices = [
-        {
-          id: 'car',
-          title: 'Car Free Roam',
-          meta: '8 Parallel, Angled & Plaza Spots',
-          note: this.modeId === 'car' ? 'Current Vehicle' : 'Switch to Car',
-          active: this.modeId === 'car',
-        },
-        {
-          id: 'truck',
-          title: 'Truck & Trailer Free Roam',
-          meta: '4 Wide Freight & Dock Bays',
-          note: this.modeId === 'truck' ? 'Current Vehicle' : 'Switch to Truck',
-          active: this.modeId === 'truck',
-        },
-      ];
-      for (const ch of frChoices) {
-        const tile = document.createElement('button');
-        tile.className = `level-tile${ch.active ? ' current' : ''}`;
-        tile.innerHTML = `
-          <div class="tile-top">
-            <span class="tile-title">${ch.title}</span>
-          </div>
-          <div class="tile-meta"><span>${ch.meta}</span></div>
-          <div class="tile-best">${ch.note}</div>
-        `;
-        tile.addEventListener('click', () => this.startFreeRoam(ch.id));
-        this.dom.levelsGrid.appendChild(tile);
-      }
-
-      const pracTile = document.createElement('button');
-      pracTile.className = 'level-tile';
-      pracTile.innerHTML = `
-        <div class="tile-top"><span class="tile-title">Switch to Practice Lots</span></div>
-        <div class="tile-meta"><span>Timed Parking Challenges</span></div>
-        <div class="tile-best unplayed">Go to Practice</div>
-      `;
-      pracTile.addEventListener('click', () => this.startMode(this.modeId, 0));
-      this.dom.levelsGrid.appendChild(pracTile);
-
-      this.dom.levelsModal.classList.remove('hidden');
-      return;
-    }
-
+    const isTruck = this.modeId === 'truck';
     const mode = this._getCurrentMode();
-    this.dom.levelsModalTitle.textContent =
-      this.modeId === 'truck' ? 'Select Freight Yard' : 'Select Parking Lot';
+    this.dom.levelsModalTitle.textContent = isTruck ? 'Select Truck Level' : 'Select Car Level';
+    if (this.dom.levelsModalSub) {
+      this.dom.levelsModalSub.textContent = `${mode.levels.length} levels`;
+    }
+    if (this.dom.levelsFilterBar) {
+      this.dom.levelsFilterBar.querySelectorAll('.levels-filter-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.filter === this.levelsFilter);
+      });
+    }
     this.dom.levelsGrid.innerHTML = '';
 
-    // Quick shortcut tile at top of Practice selector to jump straight into Free Roam!
-    const frTile = document.createElement('button');
-    frTile.className = 'level-tile';
-    frTile.innerHTML = `
-      <div class="tile-top">
-        <span class="tile-title">Free Roam · Downtown City</span>
-      </div>
-      <div class="tile-meta">
-        <span>Open</span>
-        <span>${this.modeId === 'truck' ? '4 Rig Bays' : '8 City Spots'}</span>
-      </div>
-      <div class="tile-best">Open Practice Playground</div>
-    `;
-    frTile.addEventListener('click', () => this.startFreeRoam(this.modeId));
-    this.dom.levelsGrid.appendChild(frTile);
+    if (this.levelsFilter === 'all') {
+      const frTile = document.createElement('button');
+      frTile.className = `level-tile freeroam-tile${this.isFreeRoamSession ? ' current' : ''}`;
+      const frTitle = isTruck ? 'Free Roam · Harbor Port' : 'Free Roam · Downtown City';
+      const frCount = isTruck ? '6 Port Bays' : '8 City Spots';
+      const frSub = this.isFreeRoamSession
+        ? 'Current Map'
+        : isTruck
+          ? 'Open Port & Warehouse Yard'
+          : 'Open City Playground';
+      frTile.innerHTML = `
+        <div class="tile-top">
+          <span class="tile-title">${frTitle}</span>
+        </div>
+        <div class="tile-meta">
+          <span>Open</span>
+          <span>${frCount}</span>
+        </div>
+        <div class="tile-best">${frSub}</div>
+      `;
+      frTile.addEventListener('click', () => this.startFreeRoam(this.modeId));
+      this.dom.levelsGrid.appendChild(frTile);
+    }
 
+    let activeTileEl = null;
     mode.levels.forEach((lv, idx) => {
+      if (this.levelsFilter !== 'all' && lv.difficulty !== this.levelsFilter) return;
       const rec = this.records[this._recordKey(this.modeId, lv.id)];
       const stars = rec ? rec.stars : 0;
       const starHtml = renderStarsSvg(stars, 15);
+      const isCurrent = !this.isFreeRoamSession && idx === this.levelIndex;
 
       const tile = document.createElement('button');
-      tile.className = `level-tile${idx === this.levelIndex ? ' current' : ''}`;
+      tile.className = `level-tile${isCurrent ? ' current' : ''}`;
       tile.innerHTML = `
         <div class="tile-top">
-          <span class="tile-title">${lv.id}. ${lv.name}</span>
+          <span class="tile-title">${lv.name}</span>
           <span class="tile-stars">${starHtml}</span>
         </div>
         <div class="tile-meta">
           <span>${lv.difficulty}</span>
-          <span>Par ${lv.parTime}s</span>
         </div>
         ${
           rec
@@ -1083,30 +1496,42 @@ class ParkItGame {
             : `<div class="tile-best unplayed">Unplayed</div>`
         }
       `;
-      tile.addEventListener('click', () => this.loadLevel(idx));
+      tile.addEventListener('click', () => this.startMode(this.modeId, idx));
       this.dom.levelsGrid.appendChild(tile);
+      if (isCurrent) activeTileEl = tile;
     });
+
     this.dom.levelsModal.classList.remove('hidden');
+    if (activeTileEl) {
+      requestAnimationFrame(() => activeTileEl.scrollIntoView({ block: 'nearest' }));
+    }
   }
 
   async _showVictory(alignPct) {
     this.completed = true;
     this.timerRunning = false;
     this.sound.playVictory();
-    this.sound.updateEngine(0, false);
 
-    // Append final parked keyframe to ghost recording
     this._pushGhostFrame(this.elapsed);
 
     const lv = this.level;
     const mode = this._getCurrentMode();
     const rawTime = Number(this.elapsed.toFixed(2));
-    // Bump penalty (+5s per bump) is officially applied here at level completion!
     const totalTime = Number((rawTime + this.penaltySec).toFixed(2));
     const stars = computeStars(lv, totalTime, this.bumps);
     const isBullseye = alignPct >= 92;
 
-    // Award combined coins locally first; backend response reconciles authoritative wallet
+    let pointsBreakdown = calculateLevelPoints({
+      totalTime,
+      parTime: lv.parTime,
+      alignPct,
+      bumps: this.bumps,
+    });
+    let points = pointsBreakdown.total;
+    let bestPoints = points;
+    let attemptsUsed = 0;
+    let attemptsRemaining = MAX_DAILY_ATTEMPTS;
+
     let reward = calculateCoinReward({
       totalTime,
       parTime: lv.parTime,
@@ -1135,6 +1560,11 @@ class ParkItGame {
         parTime: lv.parTime,
         ghostFrames: this.recordingFrames,
       });
+      points = res.points ?? points;
+      if (res.pointsBreakdown) pointsBreakdown = res.pointsBreakdown;
+      bestPoints = res.bestPoints ?? points;
+      attemptsUsed = res.attemptsUsed ?? 1;
+      attemptsRemaining = res.attemptsRemaining ?? Math.max(0, MAX_DAILY_ATTEMPTS - attemptsUsed);
       rank = res.rank;
       streakCount = res.streak;
       board = res.board;
@@ -1147,9 +1577,12 @@ class ParkItGame {
     } else {
       const key = this._recordKey(this.modeId, lv.id);
       const prev = this.records[key];
-      isNewBestTime = !prev || totalTime < prev.bestTime;
+      const prevPts = Number(prev?.bestPoints) || 0;
+      isNewBestTime = !prev || points > prevPts || (points === prevPts && totalTime < prev.bestTime);
+      bestPoints = Math.max(prevPts, points);
       this.records[key] = {
         bestTime: prev ? Math.min(prev.bestTime, totalTime) : totalTime,
+        bestPoints,
         stars: prev ? Math.max(prev.stars, stars) : stars,
       };
       saveRecords(this.records);
@@ -1173,20 +1606,33 @@ class ParkItGame {
           newWallet = this.economy.coins;
         }
         if (srv.reward) reward = srv.reward;
+        if (srv.points) points = srv.points;
+        if (srv.pointsBreakdown) pointsBreakdown = srv.pointsBreakdown;
         if (srv.record) {
           this.records[key] = srv.record;
+          bestPoints = Math.max(bestPoints, Number(srv.record.bestPoints) || 0);
           saveRecords(this.records);
         }
       }
     }
 
+    if (this.dom.vPointsEarned) {
+      this.dom.vPointsEarned.textContent = `${points.toLocaleString()} PTS`;
+      if (this.isDailySession) {
+        this.dom.vPointsMeta.textContent = `Attempt ${attemptsUsed}/${MAX_DAILY_ATTEMPTS} · Best ${bestPoints.toLocaleString()} pts`;
+      } else {
+        this.dom.vPointsMeta.textContent = `Best: ${bestPoints.toLocaleString()} pts`;
+      }
+      const bumpPtsStr =
+        pointsBreakdown.cleanPts >= 0
+          ? `No Bumps +${pointsBreakdown.cleanPts}`
+          : `Bumps ${pointsBreakdown.cleanPts}`;
+      this.dom.vPointsBreakdown.textContent = `Finish ${pointsBreakdown.base} · Time +${pointsBreakdown.speedPts} · Parking +${pointsBreakdown.qualityPts} · ${bumpPtsStr}`;
+    }
+
     if (this.dom.vCoinsEarned) {
       this.dom.vCoinsEarned.textContent = `+${reward.total} COINS`;
-      this.dom.vCoinsWallet.textContent = `Wallet: ${newWallet}`;
-      const parts = [`Base +${reward.base}`, `Speed +${reward.speedBonus}`];
-      if (reward.cleanBonus > 0) parts.push(`Clean +${reward.cleanBonus}`);
-      if (reward.alignBonus > 0) parts.push(`Align +${reward.alignBonus}`);
-      this.dom.vCoinsBreakdown.textContent = parts.join(' · ');
+      this.dom.vCoinsWallet.textContent = `Balance: ${newWallet.toLocaleString()}`;
     }
 
     this._updateLevelHUD();
@@ -1197,48 +1643,64 @@ class ParkItGame {
       stars === 3 ? 'Flawless Park' : stars === 2 ? 'Clean Park' : 'Parked';
     this.dom.victorySub.textContent = this.isDailySession
       ? `${lv.name} · ${lv.theme?.name || 'Daily'}`
-      : `${lv.id}. ${lv.name}`;
+      : lv.name;
 
     const badges = [];
-    if (totalTime <= lv.parTime) badges.push('<span class="vbadge gold">Par Beaten</span>');
-    if (isBullseye) badges.push('<span class="vbadge gold">Bullseye</span>');
-    if (this.bumps === 0) badges.push('<span class="vbadge">Zero Bumps</span>');
+    if (totalTime <= lv.parTime) badges.push('<span class="vbadge gold">Beat Target Time</span>');
+    if (isBullseye) badges.push('<span class="vbadge gold">Perfect Park</span>');
+    if (this.bumps === 0) badges.push('<span class="vbadge">No Bumps</span>');
     if (isNewBestTime) badges.push('<span class="vbadge">New Best</span>');
     this.dom.victoryBadges.innerHTML = badges.join('');
 
     this.dom.vTime.textContent = formatTime(totalTime);
     this.dom.vTimePar.textContent =
-      this.penaltySec > 0 ? `${formatTime(rawTime)} + ${this.penaltySec}s pen` : `Par ${lv.parTime}s`;
+      this.penaltySec > 0 ? `+${this.penaltySec}s from bumps` : `Target ${lv.parTime}s`;
     this.dom.vAlign.textContent = `${alignPct}%`;
-    this.dom.vAlignNote.textContent = isBullseye ? 'Bullseye' : alignPct >= 82 ? 'Clean fit' : 'Tight fit';
+    this.dom.vAlignNote.textContent = isBullseye ? 'Perfect' : alignPct >= 82 ? 'Good' : 'Pass';
     this.dom.vBumps.textContent = String(this.bumps);
     this.dom.vBumpsNote.textContent =
-      this.bumps === 0 ? 'Clean' : `+${this.penaltySec}s added`;
+      this.bumps === 0 ? 'No penalty' : `+${this.penaltySec}s penalty`;
 
-    // Render compact Daily Leaderboard preview on Daily runs
-    if (this.isDailySession && board) {
-      this.dom.victoryLb.classList.remove('hidden');
-      this.dom.victoryLbRank.textContent = `Rank #${rank}`;
-      this.dom.victoryLbStreak.textContent = `${streakCount}d Streak`;
-      this.dom.victoryLbRows.innerHTML = '';
-      board.slice(0, 5).forEach((entry, idx) => {
-        const r = document.createElement('div');
-        r.className = `lb-row${entry.isPlayer ? ' is-me' : ''}`;
-        r.innerHTML = `
-          <div class="lb-left">
-            <span class="lb-rank">#${idx + 1}</span>
-            <span class="lb-user">${entry.username}</span>
-          </div>
-          <div class="lb-right">
-            <span class="lb-time">${formatTime(entry.totalTime)}</span>
-          </div>
-        `;
-        this.dom.victoryLbRows.appendChild(r);
-      });
-      this.dom.btnVictoryNext.textContent =
-        this.modeId === 'car' ? 'Daily Truck' : 'Daily Car';
+    if (this.isDailySession) {
+      if (board) {
+        this.dom.victoryLb.classList.remove('hidden');
+        this.dom.victoryLbRank.textContent = `Rank #${rank}`;
+        this.dom.victoryLbStreak.textContent = `${streakCount}d Streak`;
+        this.dom.victoryLbRows.innerHTML = '';
+        board.slice(0, 5).forEach((entry, idx) => {
+          const r = document.createElement('div');
+          r.className = `lb-row${entry.isPlayer ? ' is-me' : ''}`;
+          r.innerHTML = `
+            <div class="lb-left">
+              <span class="lb-rank">#${idx + 1}</span>
+              <span class="lb-user">${entry.username}</span>
+            </div>
+            <div class="lb-right">
+              <span class="lb-meta">${formatTime(entry.totalTime)}</span>
+              <span class="lb-time">${(entry.points || 0).toLocaleString()} pts</span>
+            </div>
+          `;
+          this.dom.victoryLbRows.appendChild(r);
+        });
+      } else {
+        this.dom.victoryLb.classList.add('hidden');
+      }
+      this.dom.btnVictoryNext.classList.add('hidden');
+      if (this.dom.btnVictoryRetry) {
+        if (attemptsRemaining <= 0) {
+          this.dom.btnVictoryRetry.classList.add('hidden');
+        } else {
+          this.dom.btnVictoryRetry.classList.remove('hidden');
+          this.dom.btnVictoryRetry.textContent = `Retry (${attemptsRemaining} left)`;
+        }
+      }
     } else {
       this.dom.victoryLb.classList.add('hidden');
+      this.dom.btnVictoryNext.classList.remove('hidden');
+      if (this.dom.btnVictoryRetry) {
+        this.dom.btnVictoryRetry.classList.remove('hidden');
+        this.dom.btnVictoryRetry.textContent = 'Retry';
+      }
       const hasNext = this.levelIndex < mode.levels.length - 1;
       const unit = this.modeId === 'truck' ? 'Dock' : 'Lot';
       this.dom.btnVictoryNext.textContent = hasNext ? `Next ${unit}` : `Replay ${unit} 1`;
@@ -1249,6 +1711,8 @@ class ParkItGame {
       levelName: lv.name,
       isDaily: this.isDailySession,
       dateKey: this.todayKey,
+      points,
+      attemptsUsed: this.isDailySession ? attemptsUsed : undefined,
       totalTime,
       bumps: this.bumps,
       alignPct,
@@ -1293,33 +1757,111 @@ class ParkItGame {
   }
 
   _bindEvents() {
-    // Main Menu flow (Play / Free Roam / Practice -> Car or Truck picker -> immediate launch)
-    document.getElementById('menu-play-btn').addEventListener('click', () => {
+    const UI_CLICK_SELECTOR =
+      'button:not(.pedal-btn):not(.steer-arrow-btn), .level-card, .shop-item';
+    document.addEventListener(
+      'click',
+      (e) => {
+        const el = e.target?.closest?.(UI_CLICK_SELECTOR);
+        if (!el || el.disabled) return;
+        if (el.id === 'opt-sound-off' || el.id === 'opt-sound-on') return;
+        if (
+          el.classList.contains('close-btn') ||
+          el.classList.contains('crumb-link') ||
+          el.classList.contains('menu-return-btn') ||
+          el.id === 'explorer-back-btn' ||
+          el.id === 'btn-victory-menu'
+        ) {
+          this.sound.playUiPop('back');
+        } else if (
+          el.classList.contains('menu-btn-hero') ||
+          el.classList.contains('menu-btn-gold') ||
+          el.classList.contains('primary-btn') ||
+          el.classList.contains('shop-action-btn')
+        ) {
+          this.sound.playUiPop('primary');
+        } else if (
+          el.classList.contains('seg-btn') ||
+          el.classList.contains('shop-tab') ||
+          el.classList.contains('lb-tab') ||
+          el.classList.contains('explorer-tab') ||
+          el.classList.contains('levels-filter-btn')
+        ) {
+          this.sound.playUiPop('tab');
+        } else {
+          this.sound.playUiPop('click');
+        }
+      },
+      true
+    );
+
+    let lastHoverBtn = null;
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      const el = e.target?.closest?.(UI_CLICK_SELECTOR);
+      if (!el || el === lastHoverBtn || el.disabled) return;
+      lastHoverBtn = el;
+      this.sound.playUiPop('hover');
+    });
+    document.addEventListener('pointerout', (e) => {
+      if (e.target === lastHoverBtn) lastHoverBtn = null;
+    });
+
+    document.getElementById('menu-expand-btn')?.addEventListener('click', (e) => {
+      toggleExpandView(e);
+    });
+    document.getElementById('btn-expand')?.addEventListener('click', (e) => {
+      toggleExpandView(e);
+    });
+
+    document.getElementById('menu-play-btn').addEventListener('click', (e) => {
+      this.sound.unlock();
+      if (tryExpandOnUserAction(e, { action: 'play_menu' })) return;
+      this._showMenuPlay();
+    });
+    document.getElementById('menu-daily-btn').addEventListener('click', () => {
       this.sound.unlock();
       this._showMenuModePicker('play');
-    });
-    document.getElementById('menu-freeroam-btn').addEventListener('click', () => {
-      this.sound.unlock();
-      this._showMenuModePicker('freeroam');
     });
     document.getElementById('menu-practice-btn').addEventListener('click', () => {
       this.sound.unlock();
       this._showMenuModePicker('practice');
     });
-    document.getElementById('menu-mode-back').addEventListener('click', () => {
-      this._showMenuHome();
+    document.querySelectorAll('#main-menu [data-crumb]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dest = btn.dataset.crumb;
+        if (dest === 'home') this._showMenuHome();
+        else if (dest === 'play') this._showMenuPlay();
+        else if (dest === 'practice') this._showMenuModePicker('practice');
+      });
     });
-    document.getElementById('menu-pick-car').addEventListener('click', () => {
+    document.getElementById('menu-pick-car').addEventListener('click', (e) => {
       this.sound.unlock();
-      if (this.menuFlow === 'play') this.startDaily('car');
-      else if (this.menuFlow === 'freeroam') this.startFreeRoam('car');
-      else this.startMode('car', 0);
+      if (this.menuFlow === 'play') {
+        const prog = getDailyProgress('car', this.todayKey);
+        if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: 'car' })) return;
+        this.startDaily('car');
+      } else {
+        this._showMenuPracticeType('car');
+      }
     });
-    document.getElementById('menu-pick-truck').addEventListener('click', () => {
+    document.getElementById('menu-pick-truck').addEventListener('click', (e) => {
       this.sound.unlock();
-      if (this.menuFlow === 'play') this.startDaily('truck');
-      else if (this.menuFlow === 'freeroam') this.startFreeRoam('truck');
-      else this.startMode('truck', 0);
+      if (this.menuFlow === 'play') {
+        const prog = getDailyProgress('truck', this.todayKey);
+        if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: 'truck' })) return;
+        this.startDaily('truck');
+      } else {
+        this._showMenuPracticeType('truck');
+      }
+    });
+    document.getElementById('menu-practice-lots-btn').addEventListener('click', () => {
+      this.sound.unlock();
+      this.startMode(this.practiceVehicle, 0);
+    });
+    document.getElementById('menu-practice-freeroam-btn').addEventListener('click', () => {
+      this.sound.unlock();
+      this.startFreeRoam(this.practiceVehicle);
     });
     document.getElementById('menu-shop-btn').addEventListener('click', () => {
       this.sound.unlock();
@@ -1332,7 +1874,60 @@ class ParkItGame {
       this._openLeaderboardModal('car');
     });
 
-    // Settings popup modal controls (with Main Menu button at bottom when in-game)
+    if (this.dom.menuScrollFeaturedBtn && this.dom.menuFeaturedDaily) {
+      this.dom.menuScrollFeaturedBtn.addEventListener('click', () => {
+        this.dom.menuFeaturedDaily.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    document.getElementById('featured-car-explore-btn')?.addEventListener('click', (e) => {
+      this.sound.unlock();
+      if (tryExpandOnUserAction(e, { action: 'explorer', modeId: 'car' })) return;
+      this._openMapExplorer('car');
+    });
+    document.getElementById('featured-truck-explore-btn')?.addEventListener('click', (e) => {
+      this.sound.unlock();
+      if (tryExpandOnUserAction(e, { action: 'explorer', modeId: 'truck' })) return;
+      this._openMapExplorer('truck');
+    });
+    document.getElementById('featured-car-play-btn')?.addEventListener('click', (e) => {
+      this.sound.unlock();
+      const prog = getDailyProgress('car', this.todayKey);
+      if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: 'car' })) return;
+      this.startDaily('car');
+    });
+    document.getElementById('featured-truck-play-btn')?.addEventListener('click', (e) => {
+      this.sound.unlock();
+      const prog = getDailyProgress('truck', this.todayKey);
+      if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: 'truck' })) return;
+      this.startDaily('truck');
+    });
+
+    document.getElementById('explorer-back-btn')?.addEventListener('click', () => this._closeMapExplorer(true));
+    this.dom.explorerTabCar?.addEventListener('click', () => this._openMapExplorer('car'));
+    this.dom.explorerTabTruck?.addEventListener('click', () => this._openMapExplorer('truck'));
+    this.dom.explorerViewToggle?.addEventListener('click', () => {
+      this.explorerTopDown = !this.explorerTopDown;
+      this.gameScene.setExplorePitch(this.explorerTopDown ? 0.04 : 0.54);
+      this.dom.explorerViewToggle.textContent = this.explorerTopDown ? '3D View' : 'Top View';
+      this.dom.explorerViewToggle.classList.toggle('active', this.explorerTopDown);
+    });
+    document.getElementById('explorer-zoom-in')?.addEventListener('click', () => this.gameScene.zoomBy(-7.5));
+    document.getElementById('explorer-zoom-out')?.addEventListener('click', () => this.gameScene.zoomBy(7.5));
+    document.getElementById('explorer-reset-btn')?.addEventListener('click', () => {
+      this.explorerTopDown = false;
+      this.gameScene.resetExploreCamera(this.level, false);
+      if (this.dom.explorerViewToggle) {
+        this.dom.explorerViewToggle.textContent = 'Top View';
+        this.dom.explorerViewToggle.classList.remove('active');
+      }
+    });
+    this.dom.explorerPlayBtn?.addEventListener('click', (e) => {
+      this.sound.unlock();
+      const prog = getDailyProgress(this.explorerModeId, this.todayKey);
+      if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: this.explorerModeId })) return;
+      this.startDaily(this.explorerModeId);
+    });
+
     document.getElementById('close-settings-btn').addEventListener('click', () => this._hideAllModals());
     this.dom.settingsMenuBtn.addEventListener('click', () => this.showMainMenu());
     this.dom.optCtrlWheel.addEventListener('click', () => this._setControlMode('wheel'));
@@ -1344,18 +1939,32 @@ class ParkItGame {
     this.dom.optSoundOn.addEventListener('click', () => this._setMuted(false));
     this.dom.optSoundOff.addEventListener('click', () => this._setMuted(true));
 
-    // Garage Shop modal controls
     document.getElementById('close-shop-btn').addEventListener('click', () => this._hideAllModals());
     this.dom.shopTabCar.addEventListener('click', () => this._openShopModal('car'));
     this.dom.shopTabTruck.addEventListener('click', () => this._openShopModal('truck'));
     this.dom.shopTabTrailer.addEventListener('click', () => this._openShopModal('trailer'));
+    this.dom.shopConfirmCancel?.addEventListener('click', () => this._closeShopConfirm());
+    this.dom.shopConfirmClose?.addEventListener('click', () => this._closeShopConfirm());
+    this.dom.shopConfirmBuy?.addEventListener('click', () => this._confirmPendingPurchase());
+    this.dom.shopConfirmModal?.addEventListener('click', (e) => {
+      if (e.target === this.dom.shopConfirmModal) this._closeShopConfirm();
+    });
 
-    // Leaderboard modal controls
+    this.dom.levelsFilterBar?.querySelectorAll('.levels-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._openLevelsModal(btn.dataset.filter || 'all');
+      });
+    });
+
     document.getElementById('close-lb-btn').addEventListener('click', () => this._hideAllModals());
-    this.dom.lbTabCar.addEventListener('click', () => this._openLeaderboardModal('car'));
-    this.dom.lbTabTruck.addEventListener('click', () => this._openLeaderboardModal('truck'));
-    document.getElementById('lb-play-btn').addEventListener('click', () => {
+    this.dom.lbScopeDaily?.addEventListener('click', () => this._openLeaderboardModal(this.lbTabMode, 'daily'));
+    this.dom.lbScopeTotal?.addEventListener('click', () => this._openLeaderboardModal(this.lbTabMode, 'total'));
+    this.dom.lbTabCar.addEventListener('click', () => this._openLeaderboardModal('car', this.lbScope));
+    this.dom.lbTabTruck.addEventListener('click', () => this._openLeaderboardModal('truck', this.lbScope));
+    document.getElementById('lb-play-btn').addEventListener('click', (e) => {
       this.sound.unlock();
+      const prog = getDailyProgress(this.lbTabMode, this.todayKey);
+      if (prog.attemptsUsed < MAX_DAILY_ATTEMPTS && tryExpandOnUserAction(e, { action: 'daily', modeId: this.lbTabMode })) return;
       this.startDaily(this.lbTabMode);
     });
 
@@ -1367,8 +1976,14 @@ class ParkItGame {
       this.sound.unlock();
 
       if (code === 'Escape') {
-        if (this._isModalOpen()) this._hideAllModals();
-        else if (this.inMenu && !this.dom.menuModeView.classList.contains('hidden')) this._showMenuHome();
+        if (this.dom.shopConfirmModal && !this.dom.shopConfirmModal.classList.contains('hidden')) {
+          this._closeShopConfirm();
+        } else if (this._isModalOpen()) this._hideAllModals();
+        else if (this.inMapExplorer) this._closeMapExplorer(true);
+        else if (this.inMenu && !this.dom.menuPracticeTypeView.classList.contains('hidden')) {
+          this._showMenuModePicker('practice');
+        } else if (this.inMenu && !this.dom.menuModeView.classList.contains('hidden')) this._showMenuPlay();
+        else if (this.inMenu && !this.dom.menuPlayView.classList.contains('hidden')) this._showMenuHome();
         else if (!this.inMenu) this._openSettingsModal();
         return;
       }
@@ -1380,10 +1995,6 @@ class ParkItGame {
       }
       if (code === 'KeyC' && !e.repeat && !this._isModalOpen()) {
         this.gameScene.resetCamera(this.car.heading);
-        return;
-      }
-      if (code === 'KeyX' && !e.repeat && !this._isModalOpen() && !this.completed) {
-        this.centeringSteer = true;
         return;
       }
       if (code === 'KeyM' && !e.repeat) {
@@ -1419,7 +2030,6 @@ class ParkItGame {
       if (document.hidden) this._resetAllInputs();
     });
 
-    // Multi-touch Drive / Reverse / Brake Pedals
     const bindPedal = (el, key) => {
       const activeIds = new Set();
       const setState = () => {
@@ -1435,7 +2045,6 @@ class ParkItGame {
         try {
           el.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore
         }
         setState();
       });
@@ -1451,7 +2060,6 @@ class ParkItGame {
     bindPedal(this.dom.pedalRev, 'rev');
     bindPedal(this.dom.pedalBrake, 'brake');
 
-    // Interactive On-Screen Steering Wheel
     const wheelHit = this.dom.wheelHit;
     const getWheelCenter = () => {
       const rect = wheelHit.getBoundingClientRect();
@@ -1477,7 +2085,6 @@ class ParkItGame {
       try {
         wheelHit.setPointerCapture(e.pointerId);
       } catch {
-        // Ignore
       }
     });
 
@@ -1520,16 +2127,6 @@ class ParkItGame {
       this.wheelPointerId = null;
       wheelHit.classList.remove('grabbing');
 
-      if (!this.wheelMoved) {
-        const now = performance.now();
-        if (now - this.wheelLastTapTime < 300) {
-          this.centeringSteer = true;
-          this.wheelLastTapTime = 0;
-          return;
-        }
-        this.wheelLastTapTime = now;
-      }
-
       if (Math.abs(this.wheelDragDeg) < 7) {
         this.wheelDragDeg = 0;
         this.car.steerAngle = 0;
@@ -1539,17 +2136,6 @@ class ParkItGame {
     wheelHit.addEventListener('pointercancel', endWheelDrag);
     wheelHit.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    const centerNow = (e) => {
-      e.stopPropagation();
-      if (this.inMenu || this.completed || this._isModalOpen()) return;
-      this.sound.unlock();
-      this.centeringSteer = true;
-    };
-    this.dom.btnCenterWheel.addEventListener('click', centerNow);
-    this.dom.btnArrowsCenter.addEventListener('click', centerNow);
-    this.dom.miniWheelHit.addEventListener('click', centerNow);
-
-    // Multi-touch Left / Right Steering Arrows
     const bindSteerArrow = (el, key) => {
       const activeIds = new Set();
       const setState = () => {
@@ -1566,7 +2152,6 @@ class ParkItGame {
         try {
           el.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore
         }
         setState();
       });
@@ -1581,24 +2166,25 @@ class ParkItGame {
     bindSteerArrow(this.dom.btnSteerLeft, 'left');
     bindSteerArrow(this.dom.btnSteerRight, 'right');
 
-    // Mouse / Touch 1-finger orbit + 2-finger pinch-to-zoom on 3D canvas
     const canvas = this.gameScene.renderer.domElement;
     canvas.addEventListener('pointerdown', (e) => {
-      if (this.inMenu) return;
+      if (this.inMenu && !this.inMapExplorer) return;
       if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
       this.sound.unlock();
+      this._canvasPanMode = this.inMapExplorer && e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey);
       this.canvasPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.canvasPointers.size === 2) {
         const pts = [...this.canvasPointers.values()];
         this.pinchLastDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this._pinchLastMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
       } else {
         this.pinchLastDist = null;
+        this._pinchLastMid = null;
       }
       this.container.classList.add('dragging');
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
-        // Ignore
       }
     });
 
@@ -1611,21 +2197,36 @@ class ParkItGame {
       prev.y = e.clientY;
 
       if (this.canvasPointers.size === 1) {
-        this.gameScene.orbitBy(-dx * 0.0115, -dy * 0.0088);
+        if (this.inMapExplorer && this._canvasPanMode) {
+          this.gameScene.panExploreBy(dx, dy);
+        } else {
+          this.gameScene.orbitBy(-dx * 0.0115, -dy * 0.0088);
+        }
       } else if (this.canvasPointers.size === 2) {
         const pts = [...this.canvasPointers.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
         if (this.pinchLastDist !== null) {
           this.gameScene.zoomBy((this.pinchLastDist - dist) * 0.085);
         }
+        if (this.inMapExplorer && this._pinchLastMid) {
+          this.gameScene.panExploreBy(mid.x - this._pinchLastMid.x, mid.y - this._pinchLastMid.y);
+        }
         this.pinchLastDist = dist;
+        this._pinchLastMid = mid;
       }
     });
 
     const endCanvasPointer = (e) => {
       this.canvasPointers.delete(e.pointerId);
-      if (this.canvasPointers.size < 2) this.pinchLastDist = null;
-      if (this.canvasPointers.size === 0) this.container.classList.remove('dragging');
+      if (this.canvasPointers.size < 2) {
+        this.pinchLastDist = null;
+        this._pinchLastMid = null;
+      }
+      if (this.canvasPointers.size === 0) {
+        this._canvasPanMode = false;
+        this.container.classList.remove('dragging');
+      }
     };
     canvas.addEventListener('pointerup', endCanvasPointer);
     canvas.addEventListener('pointercancel', endCanvasPointer);
@@ -1634,14 +2235,13 @@ class ParkItGame {
     canvas.addEventListener(
       'wheel',
       (e) => {
-        if (this.inMenu) return;
+        if (this.inMenu && !this.inMapExplorer) return;
         e.preventDefault();
         this.gameScene.zoomBy(Math.sign(e.deltaY) * 2.4);
       },
       { passive: false }
     );
 
-    // HUD & Modal Buttons
     document.getElementById('open-levels-btn').addEventListener('click', () => this._openLevelsModal());
     document.getElementById('close-levels-btn').addEventListener('click', () => this._hideAllModals());
     document.getElementById('btn-options').addEventListener('click', () => this._openSettingsModal());
@@ -1670,16 +2270,13 @@ class ParkItGame {
       }
     });
 
-    document.getElementById('btn-victory-shop').addEventListener('click', () => {
-      this._openShopModal(this.modeId === 'truck' ? 'truck' : 'car');
-    });
-
     [
       this.dom.settingsModal,
       this.dom.levelsModal,
       this.dom.leaderboardModal,
       this.dom.shopModal,
     ].forEach((m) => {
+      if (!m) return;
       m.addEventListener('click', (e) => {
         if (e.target === m) this._hideAllModals();
       });
@@ -1707,7 +2304,6 @@ class ParkItGame {
     try {
       localStorage.setItem(GHOST_PREF_KEY, String(this.ghostEnabled));
     } catch {
-      // Ignore
     }
     this._syncSettingsUI();
   }
@@ -1726,7 +2322,6 @@ class ParkItGame {
     try {
       localStorage.setItem(CONTROL_MODE_KEY, this.controlMode);
     } catch {
-      // Ignore
     }
     this._syncSettingsUI();
   }
@@ -1740,7 +2335,6 @@ class ParkItGame {
     try {
       localStorage.setItem(STICKY_STORAGE_KEY, String(this.stickySteer));
     } catch {
-      // Ignore
     }
     this._syncSettingsUI();
   }
@@ -1753,6 +2347,7 @@ class ParkItGame {
     this.sound.unlock();
     this.sound.setMuted(Boolean(muted));
     this._syncSettingsUI();
+    if (!muted) this.sound.playUiPop('tab');
   }
 
   _toggleMute() {
@@ -1822,7 +2417,6 @@ class ParkItGame {
     const cache = this._hudCache || (this._hudCache = {});
     const spec = getVehicleSpec(this.car.isTruck);
     const ratio = this.car.steerAngle / spec.maxSteer;
-    // Cap steering wheel visual spin & degree readout at ±360°
     const maxWheelDeg = this.car.isTruck ? this.WHEEL_TRUCK_DISPLAY_DEG : this.WHEEL_CAR_DISPLAY_DEG;
     const wheelDeg = -ratio * maxWheelDeg;
     const wheelDegFixed = wheelDeg.toFixed(1);
@@ -1874,13 +2468,11 @@ class ParkItGame {
         if (dirState === 'S') {
           this.dom.steerDirTag.textContent = 'STRAIGHT';
           this.dom.steerDirTag.className = 'steer-dir-tag';
-          this.dom.btnCenterWheel.classList.add('is-centered');
           if (this.dom.arrowsAngleVal) this.dom.arrowsAngleVal.textContent = '0°';
         } else {
           const dirTxt = dirState === 'L' ? 'LEFT' : 'RIGHT';
           this.dom.steerDirTag.textContent = dirTxt;
           this.dom.steerDirTag.className = 'steer-dir-tag angled';
-          this.dom.btnCenterWheel.classList.remove('is-centered');
           if (this.dom.arrowsAngleVal) {
             this.dom.arrowsAngleVal.textContent = `${wheelReadoutDeg}° ${dirTxt[0]}`;
           }
@@ -1959,8 +2551,6 @@ class ParkItGame {
   }
 
   _stepFrame(dt) {
-    // Pause background 3D scene rendering, physics, and HUD DOM writes while any modal is open
-    // so the GPU never fights dual WebGL renderers or stutters during UI interaction!
     if (this._isModalOpen()) {
       return;
     }
@@ -1969,7 +2559,7 @@ class ParkItGame {
 
     if (this.inMenu) {
       const idleEval = { nearBay: false, insideCount: 0, allInside: false, angleOk: false, readyToPark: false };
-      this.gameScene.update(dt, this.simTime, this.car, this.cones, idleEval, 0, true, null);
+      this.gameScene.update(dt, this.simTime, this.car, this.cones, idleEval, 0, !this.inMapExplorer, null);
       return;
     }
 
@@ -1992,6 +2582,8 @@ class ParkItGame {
 
     if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
     if (this.jackknifeWarnTimer > 0) this.jackknifeWarnTimer -= dt;
+    if (this._airBrakeStopCd > 0) this._airBrakeStopCd -= dt;
+    if (this._airBrakeGoCd > 0) this._airBrakeGoCd -= dt;
 
     const subSteps = 2;
     const subDt = dt / subSteps;
@@ -2022,7 +2614,6 @@ class ParkItGame {
       this.jackknifeWarnTimer = 0.8;
     }
 
-    // Track flat +5s bump penalty in timed modes (in Free Roam, just count bumps with FX!)
     if (bumped && this.bumpCooldown <= 0) {
       this.bumps += 1;
       this.bumpCooldown = 0.45;
@@ -2047,7 +2638,6 @@ class ParkItGame {
       }
     }
 
-    // Evaluate parking bay alignment (single target in timed modes, ANY open city spot in Free Roam!)
     let parkEval;
     let activeFreeRoamBay = null;
     if (this.isFreeRoamSession && this.level.freeRoamBays?.length) {
@@ -2108,9 +2698,10 @@ class ParkItGame {
               this.sound.playVictory();
               const doneCount = this.freeRoamCompletedBays.size;
               const totalCount = this.level.freeRoamBays.length;
+              const unit = this.level.isPortFreeRoam ? 'port bays' : 'city spots';
               this._showToast(
                 doneCount === totalCount
-                  ? `All ${totalCount} city spots parked! (${parkEval.alignPct}%)`
+                  ? `All ${totalCount} ${unit} parked! (${parkEval.alignPct}%)`
                   : `Parked · ${activeFreeRoamBay.label} (${parkEval.alignPct}%)`
               );
             }
@@ -2162,7 +2753,28 @@ class ParkItGame {
     }
 
     if (!this.completed) {
-      this.sound.updateEngine(this.car.speed, input.throttle > 0 || input.brake > 0);
+      const isDriving = input.throttle > 0 || input.brake > 0;
+      const absSpd = Math.abs(this.car.speed);
+
+      if (this.car.isTruck) {
+        if (this._truckWasStopped && isDriving && !input.handbrake && absSpd > 0.14 && this._airBrakeGoCd <= 0) {
+          this.sound.playAirBrake('go');
+          this._truckWasStopped = false;
+          this._airBrakeGoCd = 1.35;
+        }
+        if (absSpd > 0.72) {
+          this._truckWasMoving = true;
+          this._truckWasStopped = false;
+        }
+        if (this._truckWasMoving && absSpd < 0.22 && this._airBrakeStopCd <= 0) {
+          this.sound.playAirBrake('stop');
+          this._truckWasMoving = false;
+          this._truckWasStopped = true;
+          this._airBrakeStopCd = 1.15;
+        } else if (absSpd < 0.08) {
+          this._truckWasStopped = true;
+        }
+      }
     }
     this._updateMetricHUD();
     this._updateTelemetryHUD();

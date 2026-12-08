@@ -1,13 +1,11 @@
-// Express application factory for ParkIt backend.
-// Decoupled from @devvit/web/server so it runs identically on Reddit Devvit Web
-// AND locally inside Vite dev middleware or automated Node tests.
-
 import express from 'express';
 import { getTodayUTCKey, getDailyNumber, getDailyTheme } from '../daily.js';
 import {
   getPlayerProfile,
   getDailyLeaderboardFromRedis,
+  getTotalLeaderboardFromRedis,
   recordDailySubmission,
+  recordDailyAbortedAttempt,
   recordPracticeSubmission,
   equipOrPurchaseSkinInRedis,
   getGhostFromRedis,
@@ -37,19 +35,16 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
           username = await reddit.getCurrentUsername();
         }
       } catch {
-        // Ignore when logged out or outside Reddit user session
       }
       if (!username && userId && typeof reddit.getUserById === 'function') {
         try {
           const user = await reddit.getUserById(userId);
           username = user?.username || null;
         } catch {
-          // Ignore lookup failures
         }
       }
     }
 
-    // Local development fallback identity (ignored on Reddit Devvit)
     if (!isDevvit) {
       const headerUser = req.header('x-parkit-dev-user');
       if (!userId) {
@@ -70,7 +65,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     };
   }
 
-  // Health & runtime discovery
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -79,8 +73,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     });
   });
 
-  // Initial client bootstrap: loads Reddit handle, economy, streak, practice records,
-  // today's daily results, and live top rival usernames for today's parked-car labels.
   app.get('/api/bootstrap', async (req, res) => {
     try {
       const todayKey = getTodayUTCKey();
@@ -107,6 +99,7 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
           car: profile.daily[`car_${todayKey}`] || null,
           truck: profile.daily[`truck_${todayKey}`] || null,
         },
+        totals: profile.totals,
         topRivals: {
           car: carBoard.entries.filter((e) => !e.isPlayer).map((e) => e.username).slice(0, 5),
           truck: truckBoard.entries.filter((e) => !e.isPlayer).map((e) => e.username).slice(0, 5),
@@ -118,7 +111,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Live Daily Leaderboard
   app.get('/api/daily/leaderboard', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -140,7 +132,46 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Submit Daily Run
+  app.get('/api/total/leaderboard', async (req, res) => {
+    try {
+      const identity = await resolveIdentity(req);
+      const modeId = normalizeModeId(req.query.mode);
+      const limit = Number(req.query.limit) || 20;
+
+      const board = await getTotalLeaderboardFromRedis(redis, {
+        modeId,
+        limit,
+        currentUserId: identity.userId,
+      });
+
+      res.json({ ok: true, ...board });
+    } catch (err) {
+      console.error('[ParkIt API] /api/total/leaderboard error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to load cumulative leaderboard.' });
+    }
+  });
+
+  app.post('/api/daily/attempt', async (req, res) => {
+    try {
+      const identity = await resolveIdentity(req);
+      if (!identity.userId) {
+        return res.status(401).json({ ok: false, error: 'Sign in to Reddit to track daily attempts.' });
+      }
+      const result = await recordDailyAbortedAttempt(redis, {
+        userId: identity.userId,
+        username: identity.username,
+        payload: req.body || {},
+      });
+      if (!result.ok) {
+        return res.status(result.status || 400).json(result);
+      }
+      return res.json(result);
+    } catch (err) {
+      console.error('[ParkIt API] /api/daily/attempt error:', err);
+      return res.status(500).json({ ok: false, error: 'Failed to record daily attempt.' });
+    }
+  });
+
   app.post('/api/daily/submit', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -162,7 +193,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Submit Practice Lot / Truck Dock Run
   app.post('/api/practice/submit', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -184,7 +214,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Purchase or Equip Garage Cosmetic
   app.post('/api/shop/equip', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -208,7 +237,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Fetch Player's Personal-Best Ghost Recording
   app.get('/api/ghost', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -224,7 +252,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // Share Plain-Text Scorecard directly as a Reddit Comment on the current post
   app.post('/api/daily/share', async (req, res) => {
     try {
       const identity = await resolveIdentity(req);
@@ -249,7 +276,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
         });
         return res.json({ ok: true, method: 'reddit', commentId: comment?.id || null });
       } catch (userCommentErr) {
-        // Fallback to posting via app account with username attribution if user scope not approved
         const attributed = `${identity.username}:\n\n${text}`;
         const comment = await reddit.submitComment({
           id: identity.postId,
@@ -269,9 +295,6 @@ export function createParkItApp({ redis, reddit = null, getContext = () => ({}),
     }
   });
 
-  // =========================================================================
-  // Devvit Internal Triggers & Moderator Menu Endpoints
-  // =========================================================================
   async function createParkItPost(subredditName) {
     if (!reddit || typeof reddit.submitCustomPost !== 'function') {
       throw new Error('Reddit API client unavailable.');

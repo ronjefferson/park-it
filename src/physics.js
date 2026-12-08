@@ -1,42 +1,39 @@
-// Core vehicle physics (Ackermann car + articulated tractor-trailer),
-// 2D OBB/SAT collision, and parking bay evaluation for ParkIt Time Trials.
-
 export const CAR_SPEC = {
   width: 1.92,
   length: 4.24,
   wheelbase: 2.62,
-  maxSteer: 0.47,         // ~26.9 degrees (realistic ~5.2m turning radius)
-  steerSpeed: 2.6,        // rad/s when pressing steer key
-  steerReturn: 4.2,       // rad/s return speed when centering
-  maxForwardSpeed: 10.5,  // m/s
-  maxReverseSpeed: 6.2,   // m/s
-  accelForward: 11.5,     // m/s^2
-  accelReverse: 8.5,      // m/s^2
-  brakeDecel: 20.0,       // m/s^2
-  handbrakeDecel: 26.0,   // m/s^2
-  coastDecel: 4.8,        // m/s^2
+  maxSteer: 0.47,
+  steerSpeed: 2.6,
+  steerReturn: 4.2,
+  maxForwardSpeed: 10.5,
+  maxReverseSpeed: 6.2,
+  accelForward: 11.5,
+  accelReverse: 8.5,
+  brakeDecel: 20.0,
+  handbrakeDecel: 26.0,
+  coastDecel: 4.8,
 };
 
 export const TRUCK_SPEC = {
   width: 2.34,
   length: 5.8,
   wheelbase: 3.75,
-  hitchOffset: -2.15,        // fifth-wheel kingpin on extended tractor tail (zero cab clipping!)
+  hitchOffset: -2.15,
   trailerWidth: 2.40,
   trailerLength: 8.4,
-  kingpinFromCenter: 3.75,   // 0.45m front overhang ahead of kingpin -> clears cab even at max jackknife
-  kingpinToAxle: 6.5,        // effective trailer wheelbase (kingpin to tandem axle)
-  maxJackknife: 1.32,        // ~75.6 deg max cab-to-trailer articulation angle
-  maxSteer: 0.50,            // ~28.6 deg semi-truck front axle lock
+  kingpinFromCenter: 3.75,
+  kingpinToAxle: 6.5,
+  maxJackknife: 1.32,
+  maxSteer: 0.50,
   steerSpeed: 2.2,
   steerReturn: 3.8,
-  maxForwardSpeed: 6.4,      // m/s (~23 km/h — heavier, slower semi-rig pace vs car)
-  maxReverseSpeed: 3.6,      // m/s (~13 km/h — controlled trailer backing)
-  accelForward: 4.2,         // m/s^2 — deliberate heavy diesel acceleration
-  accelReverse: 3.4,         // m/s^2
-  brakeDecel: 13.5,          // m/s^2
-  handbrakeDecel: 20.0,      // m/s^2
-  coastDecel: 3.2,           // m/s^2
+  maxForwardSpeed: 6.4,
+  maxReverseSpeed: 3.6,
+  accelForward: 4.2,
+  accelReverse: 3.4,
+  brakeDecel: 13.5,
+  handbrakeDecel: 20.0,
+  coastDecel: 3.2,
 };
 
 export function getVehicleSpec(isTruck) {
@@ -49,10 +46,6 @@ export function wrapAngle(a) {
   return r - Math.PI;
 }
 
-/**
- * Sync trailer world center (trailerX, trailerZ) from tractor pose + trailerHeading
- * so the fifth-wheel hitch constraint is ALWAYS exact.
- */
 export function syncTrailerPose(veh) {
   if (!veh.isTruck) return;
   const spec = TRUCK_SPEC;
@@ -64,10 +57,6 @@ export function syncTrailerPose(veh) {
   veh.trailerZ = hitchZ - Math.cos(veh.trailerHeading) * spec.kingpinFromCenter;
 }
 
-/**
- * 2D Oriented Bounding Box helper (XZ plane).
- * heading = 0 points along +Z (forward = [sin(h), cos(h)], right = [cos(h), -sin(h)]).
- */
 export function getOBBCorners(x, z, heading, width, length) {
   const hw = width * 0.5;
   const hl = length * 0.5;
@@ -112,9 +101,6 @@ function projectCorners(corners, axis) {
   return { min, max };
 }
 
-/**
- * SAT test between two OBBs. Returns null if separated, or { nx, nz, depth } pushing A out of B.
- */
 export function testOBBCollision(cornersA, centerA, cornersB, centerB) {
   const axes = [...getAxes(cornersA), ...getAxes(cornersB)];
   let minOverlap = Infinity;
@@ -172,11 +158,6 @@ function evalCornersInBay(corners, target) {
   return { insideCount, maxExcess };
 }
 
-/**
- * Evaluate how well the car OR truck+trailer rig is parked inside the target bay.
- * - Parallel bays accept either direction (0° or 180°).
- * - Standard (garage / loading dock) bays require backing in (front facing OUT along target.rot).
- */
 export function evaluateParking(veh, target) {
   const spec = getVehicleSpec(veh.isTruck);
   const cabCorners = getOBBCorners(veh.x, veh.z, veh.heading, spec.width * 0.94, spec.length * 0.96);
@@ -235,7 +216,6 @@ export function evaluateParking(veh, target) {
   const distScore = Math.max(0, 1 - maxExcess / (veh.isTruck ? 2.6 : 1.8));
   const score = nearBay ? Math.min(1, cornerScore * 0.45 + distScore * 0.35 + angleScore * 0.2) : 0;
 
-  // Precision Alignment Grade (0..100%) when parked cleanly inside bay
   const sinT = Math.sin(target.rot);
   const cosT = Math.cos(target.rot);
   const cdx = evalCenterX - target.x;
@@ -267,10 +247,6 @@ export function evaluateParking(veh, target) {
   };
 }
 
-/**
- * Sample an interpolated pose from recorded ghost keyframes:
- * Each frame is [t, x, z, heading] or [t, x, z, heading, trailerHeading].
- */
 export function sampleGhostPose(frames, elapsed) {
   if (!frames || frames.length < 2) return null;
   if (elapsed <= frames[0][0]) {
@@ -281,7 +257,6 @@ export function sampleGhostPose(frames, elapsed) {
   if (elapsed >= last[0]) {
     return { x: last[1], z: last[2], heading: last[3], trailerHeading: last[4] ?? last[3], finished: true };
   }
-  // Binary search for surrounding frames
   let lo = 0;
   let hi = frames.length - 1;
   while (hi - lo > 1) {
@@ -304,7 +279,7 @@ export function sampleGhostPose(frames, elapsed) {
   };
 }
 
-function checkPointInVehicle(px, pz, vx, vz, heading, width, length, pad = 0.25) {
+function checkPointInVehicle(px, pz, vx, vz, heading, width, length, pad = 0.38) {
   const dx = px - vx;
   const dz = pz - vz;
   if (dx * dx + dz * dz > (length * 0.6 + 1.5) ** 2) return false;
@@ -315,10 +290,6 @@ function checkPointInVehicle(px, pz, vx, vz, heading, width, length, pad = 0.25)
   return Math.abs(lf) < length * 0.5 + pad && Math.abs(lr) < width * 0.5 + pad;
 }
 
-/**
- * Step car or articulated truck+trailer physics, resolve collisions against static OBBs,
- * lot perimeter walls, and knockable cones.
- */
 export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) {
   if (!Number.isFinite(dt) || dt <= 0) {
     return { distMoved: 0, deltaYaw: 0, bumped: false, bumpKind: null, bumpIntensity: 0, hitPoint: null, jackknifed: false };
@@ -327,10 +298,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
   const spec = getVehicleSpec(veh.isTruck);
   const { throttle, brake, steerInput, handbrake, centeringSteer, autoCenter } = input;
 
-  // 1. Steering angle:
-  //    - Sticky ON: holds its angle until adjusted or explicitly centered (Center / X)
-  //    - Sticky OFF (Auto): real-life caster self-centering — only corrects while moving,
-  //      scaling smoothly with rolling speed!
   if (steerInput !== 0) {
     veh.steerAngle = Math.max(
       -spec.maxSteer,
@@ -357,7 +324,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     }
   }
 
-  // 2. Longitudinal acceleration / braking / reverse
   veh.isBraking = false;
   veh.isReversing = false;
 
@@ -391,7 +357,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     veh.isReversing = true;
   }
 
-  // 3. Ackermann bicycle kinematics (+ articulated fifth-wheel trailer kinematics!)
   const prevX = veh.x;
   const prevZ = veh.z;
   const prevHeading = veh.heading;
@@ -408,22 +373,17 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     veh.heading += deltaYaw;
 
     if (veh.isTruck) {
-      // Exact articulated tractor-trailer hitch angle equation:
-      // d(theta_t)/dt = (v * sin(theta_c - theta_t) - d_hitch * omega_c * cos(theta_c - theta_t)) / L_t
-      // Note: hitchOffset is negative (-1.45), so +hitchOffset * angularVel * cos(...) has the exact sign.
       const relAngle = wrapAngle(midHeading - veh.trailerHeading);
       const trailerOmega =
         (veh.speed * Math.sin(relAngle) + spec.hitchOffset * angularVel * Math.cos(relAngle)) /
         spec.kingpinToAxle;
       veh.trailerHeading += trailerOmega * dt;
 
-      // Enforce physical jackknife stop so trailer cannot clip through cab
       const newRel = wrapAngle(veh.heading - veh.trailerHeading);
       if (Math.abs(newRel) > spec.maxJackknife) {
         jackknifed = true;
         const clampedRel = Math.sign(newRel) * spec.maxJackknife;
         veh.trailerHeading = veh.heading - clampedRel;
-        // If reversing into the jackknife stop, gently damp reverse speed
         if (veh.speed < 0) {
           veh.speed *= 0.65;
         }
@@ -437,7 +397,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
   const wheelRadius = veh.isTruck ? 0.46 : 0.34;
   veh.wheelSpin += (veh.speed * dt) / wheelRadius;
 
-  // 4. Collision resolution (multi-pass for tractor AND trailer!)
   let bumped = false;
   let bumpKind = null;
   let bumpIntensity = 0;
@@ -461,7 +420,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     veh.x += pushX;
     veh.z += pushZ;
     if (isTrailerBody) {
-      // Gently swing trailer away from wall contact while maintaining hitch
       const nLen = Math.hypot(pushX, pushZ) || 1;
       const nx = pushX / nLen;
       const nz = pushZ / nLen;
@@ -547,14 +505,12 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     : 0;
 
   for (let pass = 0; pass < 3; pass++) {
-    // Tractor / Car walls & obstacles
     const cabCorners = getOBBCorners(veh.x, veh.z, veh.heading, spec.width, spec.length);
     resolveBodyWalls(cabCorners, { x: veh.x, z: veh.z }, false);
 
     const cabCorners2 = getOBBCorners(veh.x, veh.z, veh.heading, spec.width, spec.length);
     resolveBodyObstacles(cabCorners2, { x: veh.x, z: veh.z }, cabBroadRadius, false);
 
-    // Articulated Trailer walls & obstacles
     if (veh.isTruck) {
       syncTrailerPose(veh);
       const trCorners = getOBBCorners(
@@ -577,7 +533,6 @@ export function stepVehiclePhysics(veh, input, dt, colliders, lotBounds, cones) 
     }
   }
 
-  // 5. Knockable traffic cones (checked against both tractor and trailer!)
   if (cones && cones.length > 0) {
     for (let i = 0; i < cones.length; i++) {
       const cone = cones[i];

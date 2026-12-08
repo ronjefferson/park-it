@@ -1,9 +1,60 @@
-// Procedural Sculpted Low-Poly Automotive Geometry & Classic Arcade Texture Kit.
-// Inspired by Miniclip's "On The Run": sleek sculpted low-poly car silhouettes,
-// smooth-with-sharp-crease automotive shading, crisp front grille/headlight &
-// rear taillight/license-plate fascia textures, and glossy smoked arcade windshields.
-
 import * as THREE from 'three';
+
+let _maxTextureAniso = 4;
+let _isMobileGPU = false;
+
+export function configureTextureCaps(maxAnisotropy = 4, isMobile = false) {
+  _isMobileGPU = Boolean(isMobile);
+  const cap = Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1 ? Math.floor(maxAnisotropy) : 1;
+  _maxTextureAniso = Math.min(isMobile ? 4 : 8, cap);
+}
+
+export function traceRoundRect(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, rad);
+    return;
+  }
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+export function canvasToDataTexture(canvas, opts = {}) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  const src = ctx.getImageData(0, 0, w, h).data;
+  const pixels = new Uint8Array(w * h * 4);
+  const rowBytes = w * 4;
+  for (let y = 0; y < h; y++) {
+    pixels.set(src.subarray((h - 1 - y) * rowBytes, (h - y) * rowBytes), y * rowBytes);
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+
+  const tex = new THREE.DataTexture(pixels, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.flipY = false;
+  tex.wrapS = opts.wrapS ?? THREE.ClampToEdgeWrapping;
+  tex.wrapT = opts.wrapT ?? THREE.ClampToEdgeWrapping;
+  const useMips = opts.generateMipmaps ?? true;
+  tex.generateMipmaps = useMips;
+  tex.minFilter = useMips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(opts.anisotropy ?? 1, _maxTextureAniso);
+  if (opts.colorSpace) tex.colorSpace = opts.colorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function cloneTextureRepeat(baseTex, rx, ry) {
+  const cloned = baseTex.clone();
+  cloned.repeat.set(rx, ry);
+  return cloned;
+}
 
 function pushTri(arr, a, b, c) {
   arr.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
@@ -18,11 +69,6 @@ function pushQuadUV(uvArr, u0, v0, u1, v1, u2, v2, u3, v3) {
   uvArr.push(u0, v0, u1, v1, u2, v2, u0, v0, u2, v2, u3, v3);
 }
 
-/**
- * Compute crease-angle normals on a non-indexed triangle position array:
- * - Faces meeting at < creaseDeg get smooth glossy arcade automotive shading.
- * - Sharp design edges (>= creaseDeg) stay crisp and faceted!
- */
 function buildCreasedGeo(positions, uvs = null, creaseDeg = 46) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -106,25 +152,24 @@ function makeRoundedRing(s) {
   const ht = s.wTop * 0.5;
   const dyL = Math.max(0.02, s.yBelt - s.yBot);
   const dyU = Math.max(0.005, s.yTop - s.yBelt);
-  // Crisp stylized Fortnite / Toy Story cartoon profile: confident sharp bevels + subtle roof crown
   const crown = dyU > 0.08 ? 0.032 : 0.014;
   const z = s.z;
 
   return [
-    [-hb * 0.90,                    s.yBot,               z], // 0: bottom-right inner
-    [-hb - (hm - hb) * 0.28,        s.yBot + dyL * 0.08,  z], // 1: crisp lower rocker bevel
-    [-hm * 1.022,                   s.yBot + dyL * 0.52,  z], // 2: sculpted side panel
-    [-hm * 1.005,                   s.yBelt - dyL * 0.06, z], // 3: sharp lower shoulder crease
-    [-hm + (hm - ht) * 0.06,        s.yBelt + dyU * 0.05, z], // 4: upper shoulder bevel (belt anchor)
-    [-ht - (hm - ht) * 0.07,        s.yTop - dyU * 0.07,  z], // 5: crisp roof-rail bevel (top anchor)
-    [-ht * 0.80,                    s.yTop + crown,       z], // 6: clean cartoon roof crown right
-    [ ht * 0.80,                    s.yTop + crown,       z], // 7: clean cartoon roof crown left
-    [ ht + (hm - ht) * 0.07,        s.yTop - dyU * 0.07,  z], // 8: crisp roof-rail bevel left
-    [ hm - (hm - ht) * 0.06,        s.yBelt + dyU * 0.05, z], // 9: upper shoulder bevel left
-    [ hm * 1.005,                   s.yBelt - dyL * 0.06, z], // 10: sharp lower shoulder crease left
-    [ hm * 1.022,                   s.yBot + dyL * 0.52,  z], // 11: sculpted side panel left
-    [ hb + (hm - hb) * 0.28,        s.yBot + dyL * 0.08,  z], // 12: crisp lower rocker bevel left
-    [ hb * 0.90,                    s.yBot,               z], // 13: bottom-left inner
+    [-hb * 0.90,                    s.yBot,               z],
+    [-hb - (hm - hb) * 0.28,        s.yBot + dyL * 0.08,  z],
+    [-hm * 1.022,                   s.yBot + dyL * 0.52,  z],
+    [-hm * 1.005,                   s.yBelt - dyL * 0.06, z],
+    [-hm + (hm - ht) * 0.06,        s.yBelt + dyU * 0.05, z],
+    [-ht - (hm - ht) * 0.07,        s.yTop - dyU * 0.07,  z],
+    [-ht * 0.80,                    s.yTop + crown,       z],
+    [ ht * 0.80,                    s.yTop + crown,       z],
+    [ ht + (hm - ht) * 0.07,        s.yTop - dyU * 0.07,  z],
+    [ hm - (hm - ht) * 0.06,        s.yBelt + dyU * 0.05, z],
+    [ hm * 1.005,                   s.yBelt - dyL * 0.06, z],
+    [ hm * 1.022,                   s.yBot + dyL * 0.52,  z],
+    [ hb + (hm - hb) * 0.28,        s.yBot + dyL * 0.08,  z],
+    [ hb * 0.90,                    s.yBot,               z],
   ];
 }
 
@@ -169,38 +214,33 @@ function makeCarvedRing(s, wellDepth) {
   const inWell = yCut > s.yBot + 0.004;
   const wInner = Math.max(0.18, hb - wellDepth);
 
-  // Outer X position along the carved wheel arch opening (smoothly follows body side contour)
   const cutFrac = (yCut - s.yBot) / dyL;
   const xOuterCut = inWell
     ? lerpNum(hb, hm * 1.022, Math.min(1, cutFrac * 1.15))
     : hb + (hm - hb) * 0.22;
   const yOuterBot = inWell ? yCut : s.yBot + dyL * 0.05;
 
-  // Mid side vertex between yOuterBot and yBelt
   const yMid = yOuterBot + (s.yBelt - yOuterBot) * 0.52;
   const xMid = inWell ? lerpNum(xOuterCut, hm * 1.01, 0.55) : hm * 1.022;
   const yShoulder = Math.max(yMid + 0.01, s.yBelt - Math.min(0.05, (s.yBelt - yOuterBot) * 0.12));
 
-  // 18-point ring with true carved inner wheel-well tub on both sides:
-  // 0->1: right inner wall, 1->2: right arch ceiling/underside, 2..15: painted outer body,
-  // 15->16: left arch ceiling/underside, 16->17: left inner wall, 17->0: bottom floorpan
   return [
-    [-wInner,                s.yBot,               z], // 0: right inner floor
-    [-wInner,                yCut,                 z], // 1: right inner well top
-    [-xOuterCut,             yOuterBot,            z], // 2: right outer arch lip / rocker
-    [-xMid,                  yMid,                 z], // 3: right mid side
-    [-hm * 1.005,            yShoulder,            z], // 4: right lower shoulder
-    [-hm + (hm - ht) * 0.06, s.yBelt + dyU * 0.05, z], // 5: right belt anchor
-    [-ht - (hm - ht) * 0.07, s.yTop - dyU * 0.07,  z], // 6: right roof-rail anchor
-    [-ht * 0.80,             s.yTop + crown,       z], // 7: right roof crown
-    [ ht * 0.80,             s.yTop + crown,       z], // 8: left roof crown
-    [ ht + (hm - ht) * 0.07, s.yTop - dyU * 0.07,  z], // 9: left roof-rail anchor
-    [ hm - (hm - ht) * 0.06, s.yBelt + dyU * 0.05, z], // 10: left belt anchor
-    [ hm * 1.005,            yShoulder,            z], // 11: left lower shoulder
-    [ xMid,                  yMid,                 z], // 12: left mid side
-    [ xOuterCut,             yOuterBot,            z], // 13: left outer arch lip / rocker
-    [ wInner,                yCut,                 z], // 14: left inner well top
-    [ wInner,                s.yBot,               z], // 15: left inner floor
+    [-wInner,                s.yBot,               z],
+    [-wInner,                yCut,                 z],
+    [-xOuterCut,             yOuterBot,            z],
+    [-xMid,                  yMid,                 z],
+    [-hm * 1.005,            yShoulder,            z],
+    [-hm + (hm - ht) * 0.06, s.yBelt + dyU * 0.05, z],
+    [-ht - (hm - ht) * 0.07, s.yTop - dyU * 0.07,  z],
+    [-ht * 0.80,             s.yTop + crown,       z],
+    [ ht * 0.80,             s.yTop + crown,       z],
+    [ ht + (hm - ht) * 0.07, s.yTop - dyU * 0.07,  z],
+    [ hm - (hm - ht) * 0.06, s.yBelt + dyU * 0.05, z],
+    [ hm * 1.005,            yShoulder,            z],
+    [ xMid,                  yMid,                 z],
+    [ xOuterCut,             yOuterBot,            z],
+    [ wInner,                yCut,                 z],
+    [ wInner,                s.yBot,               z],
   ];
 }
 
@@ -213,14 +253,6 @@ function quadAreaSq(a, b, c, d) {
   return nx * nx + ny * ny + nz * nz;
 }
 
-/**
- * Create a sealed, continuous sculpted 3D lofted automotive shell from Z-stations
- * ordered from REAR (-Z) to FRONT (+Z).
- * When `rounded = true`, uses a beveled/crowned cross-section + crisp front/rear bumper bevels.
- * When `wheelWells` is provided (`{ zs, wheelR, archR, wellDepth }`), carves true hollow 3D
- * wheel-arch cavities directly out of both sides of the body mesh and returns a separate
- * `underbodyGeometry` for the dark wheel-well interiors and floorpan!
- */
 export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wheelWells = null) {
   if (rounded && stations.length >= 2 && wheelWells && wheelWells.zs?.length) {
     const wellDepth = wheelWells.wellDepth ?? 0.46;
@@ -229,7 +261,6 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
     const zMinBound = stations[0].z + 0.03;
     const zMaxBound = stations[stations.length - 1].z - 0.03;
 
-    // Resolve effective radius & Z-span for each wheel well
     const arches = [];
     for (const zw of wheelWells.zs) {
       const base = sampleStationAtZ(stations, zw);
@@ -254,15 +285,12 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
       return Math.min(s.yBelt - 0.12, yCut);
     };
 
-    // Start with original stations (tagged with _origIdx so window anchorRings stay exact!)
     const merged = stations.map((s, idx) => ({
       ...s,
       _origIdx: idx,
       _yCut: evalCutY(s),
     }));
 
-    // Insert 7 crisp arch stations per wheel well; NEVER skip step=0 or step=archSegments
-    // so the rocker panel always drops cleanly back to yBot right at both arch edges!
     const archSegments = 6;
     for (const a of arches) {
       for (let step = 0; step <= archSegments; step++) {
@@ -287,7 +315,6 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
 
     merged.sort((a, b) => a.z - b.z);
 
-    // Insert crisp front & rear bumper bevel lips outside all wheel wells
     const sFirst = stations[0];
     const sLast = stations[stations.length - 1];
     const rearLip = {
@@ -329,35 +356,29 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
       for (let k = 0; k < ptsPerRing; k++) {
         const kn = (k + 1) % ptsPerRing;
         if (quadAreaSq(r0[k], r1[k], r1[kn], r0[kn]) < 1e-9) continue;
-        // k=0 (right inner wall), k=1 (right arch ceiling/underside),
-        // k=13 (left arch ceiling/underside), k=14 (left inner wall), k=15 (bottom floorpan)
         const target = k <= 1 || k >= 13 ? posUnder : posBody;
         pushQuad(target, r0[k], r1[k], r1[kn], r0[kn]);
       }
     }
 
-    // Rear end cap (outward -Z, painted outer body)
     const rear = fullRings[0];
     for (let k = 1; k < 7; k++) {
       if (quadAreaSq(rear[k], rear[k + 1], rear[14 - k], rear[15 - k]) < 1e-9) continue;
       pushQuad(posBody, rear[k], rear[k + 1], rear[14 - k], rear[15 - k]);
     }
 
-    // Front end cap (outward +Z, painted outer body)
     const front = fullRings[ringCount - 1];
     for (let k = 1; k < 7; k++) {
       if (quadAreaSq(front[15 - k], front[14 - k], front[k + 1], front[k]) < 1e-9) continue;
       pushQuad(posBody, front[15 - k], front[14 - k], front[k + 1], front[k]);
     }
 
-    // Map original station indices cleanly so glass & fascia anchors remain 100% intact!
     const origRingMap = new Array(stations.length);
     for (let fi = 0; fi < fullStations.length; fi++) {
       const oi = fullStations[fi]._origIdx;
       if (oi >= 0) origRingMap[oi] = fullRings[fi];
     }
 
-    // [rightBot, rightBelt, rightTop, leftTop, leftBelt, leftBot]
     const anchorRings = origRingMap.map((r) => [r[2], r[5], r[6], r[9], r[10], r[13]]);
     anchorRings._topArcs = origRingMap.map((r) => [r[6], r[7], r[8], r[9]]);
     anchorRings._frontCapRing = [front[2], front[4], front[6], front[9], front[11], front[13]];
@@ -371,7 +392,6 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
   }
 
   if (rounded && stations.length >= 2) {
-    // Insert crisp stylized front & rear bumper bevel stations
     const sFirst = stations[0];
     const sLast = stations[stations.length - 1];
     const rearLip = {
@@ -410,38 +430,30 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
       }
     }
 
-    // Rear end cap (outward -Z)
     const rear = fullRings[0];
     for (let k = 0; k < 6; k++) {
       pushQuad(pos, rear[k], rear[k + 1], rear[12 - k], rear[13 - k]);
     }
 
-    // Front end cap (outward +Z)
     const front = fullRings[ringCount - 1];
     for (let k = 0; k < 6; k++) {
       pushQuad(pos, front[13 - k], front[12 - k], front[k + 1], front[k]);
     }
 
-    // Map 6 semantic anchor vertices per original station for createFlushPanelsGeo:
-    // [rightBot, rightBelt, rightTop, leftTop, leftBelt, leftBot]
     const anchorRings = stations.map((_s, idx) => {
       const r = fullRings[idx + 1];
       return [r[1], r[4], r[5], r[8], r[9], r[12]];
     });
-    // Store 4-point crowned top arc [r[5], r[6], r[7], r[8]] so front/rear windshields
-    // wrap seamlessly over the rounded crowned windshield surface!
     anchorRings._topArcs = stations.map((_s, idx) => {
       const r = fullRings[idx + 1];
       return [r[5], r[6], r[7], r[8]];
     });
-    // Use outer lip caps for flush front/rear fascia placement
     anchorRings._frontCapRing = [front[1], front[3], front[5], front[8], front[10], front[12]];
     anchorRings._rearCapRing = [rear[1], rear[3], rear[5], rear[8], rear[10], rear[12]];
 
     return { geometry: buildCreasedGeo(pos, null, creaseDeg), rings: anchorRings };
   }
 
-  // Standard 6-vertex crisp cross-section (used for wedges, spoilers, bullbars, cab frames)
   const rings = stations.map((s) => [
     [-s.wBot * 0.5,  s.yBot,  s.z],
     [-s.wBelt * 0.5, s.yBelt, s.z],
@@ -463,12 +475,10 @@ export function createSculptedLoft(stations, creaseDeg = 34, rounded = false, wh
     }
   }
 
-  // Rear end cap (outward normal = -Z)
   const rear = rings[0];
   pushQuad(pos, rear[0], rear[1], rear[4], rear[5]);
   pushQuad(pos, rear[1], rear[2], rear[3], rear[4]);
 
-  // Front end cap (outward normal = +Z)
   const front = rings[n - 1];
   pushQuad(pos, front[5], front[4], front[1], front[0]);
   pushQuad(pos, front[4], front[3], front[2], front[1]);
@@ -486,10 +496,6 @@ function bilerp3(p0, p1, p2, p3, u, v) {
   return lerp3(bot, top, v);
 }
 
-/**
- * Push a flush inset quad panel lying directly on quad (p0, p1, p2, p3) with
- * outward CCW winding and clean 0..1 UVs (p0=BL(0,0), p1=BR(1,0), p2=TR(1,1), p3=TL(0,1)).
- */
 export function appendInsetPanel(
   positions,
   uvs,
@@ -573,25 +579,14 @@ function quadDimensions(p0, p1, p2, p3, insetU = 0.08, insetV = 0.08) {
   return { w, h };
 }
 
-/**
- * Sample a world-space-proportional reflection UV slice so streak density stays physically
- * consistent across large windshields, medium door glass, and small quarter windows.
- * Small windows naturally span only a narrow slice (at most a subtle partial glint or clean
- * dark sky gradient), never cramming multiple streaks into tiny panes!
- */
 function sampleWorldReflectionRect(rng, paneW, paneH, faceBaseU, flipDir, paneCenterZ = 0) {
   if (!rng) return null;
-  // Physical scale: ~0.18 U per meter across the 1024px reflection strip
   const uSpan = Math.max(0.035, Math.min(0.46, paneW * 0.185));
 
-  // Continuous world-space sky mapping per face + small organic per-pane variation
   const jitterU = (rng() - 0.5) * 0.04;
   let uStart = faceBaseU + paneCenterZ * 0.14 + jitterU;
 
-  // For tiny quarter/corner windows (< 0.45m wide), bias away from peak bright streak centers
-  // so small panes don't get unnatural bold white stripes crammed into them
   if (paneW < 0.45 && rng() < 0.65) {
-    // Calm dark sky-gradient intervals in the 1024px glass texture: [0.18..0.34], [0.52..0.68], [0.82..0.98]
     const calmZones = [0.20, 0.54, 0.84];
     const zBase = calmZones[Math.floor(rng() * calmZones.length)];
     uStart = zBase + rng() * Math.max(0.02, 0.12 - uSpan);
@@ -609,17 +604,11 @@ function sampleWorldReflectionRect(rng, paneW, paneH, faceBaseU, flipDir, paneCe
   };
 }
 
-/**
- * Build a combined BufferGeometry with crisp UVs for flush glass or fascia panels
- * directly from loft rings. When `reflectionSeed` is provided, each window pane gets
- * a world-space-proportional randomized sky reflection slice tailored to its physical size!
- */
 export function createFlushPanelsGeo(rings, panelSpecs, lift = 0.015, reflectionSeed = null) {
   const pos = [];
   const uvs = [];
   const rng = reflectionSeed !== null && reflectionSeed !== undefined ? makePanelRng(reflectionSeed) : null;
 
-  // Per-vehicle consistent reflection orientation & per-side sky azimuth offsets
   const carFlip = rng ? rng() > 0.5 : false;
   const faceOffsets = rng
     ? {
@@ -643,7 +632,6 @@ export function createFlushPanelsGeo(rings, panelSpecs, lift = 0.015, reflection
         const a1 = rings._topArcs[spec.i + 1];
         const isFrontSlope = a0[1][1] >= a1[1][1];
         const uvMode = isFrontSlope ? 'rot90' : 'rot90Flip';
-        // Compute physical width (across car X) and slope height (along hood-to-roof)
         const paneW = 0.5 * (dist3(a0[0], a0[3]) + dist3(a1[0], a1[3])) * (1 - 2 * iv);
         const paneH = dist3(a0[1], a1[1]) * (1 - 2 * iu);
         const faceU = faceOffsets ? (isFrontSlope ? faceOffsets.topFront : faceOffsets.topRear) : 0;
@@ -730,9 +718,6 @@ export function createFlushPanelsGeo(rings, panelSpecs, lift = 0.015, reflection
   return buildCreasedGeo(pos, uvs, 20);
 }
 
-/**
- * Create a clean tapered wedge / chamfered prism (for spoilers, bullbars, fairings).
- */
 export function createTaperedBox(wBot, wTop, h, lBot, lTop) {
   const stations = [
     { z: -lBot * 0.5, yBot: -h * 0.5, yBelt: -h * 0.5, yTop: -h * 0.5, wBot, wBelt: wBot, wTop: wBot },
@@ -743,10 +728,6 @@ export function createTaperedBox(wBot, wTop, h, lBot, lTop) {
   return createSculptedLoft(stations, 25).geometry;
 }
 
-/**
- * Miniclip "On The Run" style glossy smoked windshield reflection texture:
- * deep tinted glass with a bold classic arcade bright horizon/sky sheen on the upper half!
- */
 export function createOnTheRunGlassTexture() {
   const w = 1024;
   const h = 256;
@@ -755,7 +736,6 @@ export function createOnTheRunGlassTexture() {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  // Deep smoked tinted glass base (top of canvas = V=1 near roof, bottom = V=0 near hood)
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0.0, '#446382');
   grad.addColorStop(0.24, '#223246');
@@ -765,25 +745,19 @@ export function createOnTheRunGlassTexture() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Spacious seamless sky-glint reflection bands separated by calm dark smoked-glass intervals
-  // (soft feathered lateral falloff so streaks look like glossy sky reflection, never hard stripes!)
   const streaks = [
     { x: 48,  width: 92, slope: 96, alpha: 0.36 },
     { x: 152, width: 22, slope: 96, alpha: 0.44 },
-    // Calm dark sky interval: ~180..360
     { x: 386, width: 66, slope: 88, alpha: 0.38 },
     { x: 468, width: 16, slope: 88, alpha: 0.30 },
-    // Calm dark sky interval: ~490..690
     { x: 716, width: 84, slope: 92, alpha: 0.32 },
     { x: 814, width: 18, slope: 92, alpha: 0.40 },
-    // Calm dark sky interval: ~840..1024
   ];
 
   for (const st of streaks) {
     for (const wrapOff of [-w, 0, w]) {
       const bx = st.x + wrapOff;
       ctx.save();
-      // Draw feathered horizontal gradient along the diagonal streak band
       const midX = bx + st.width * 0.5 - st.slope * 0.5;
       const midY = h * 0.5;
       const len = Math.hypot(st.slope, h);
@@ -815,7 +789,6 @@ export function createOnTheRunGlassTexture() {
     }
   }
 
-  // Subtle vertical fade so reflections are brightest near the sky/roof edge and fade smoothly toward hood
   const vFade = ctx.createLinearGradient(0, 0, 0, h);
   vFade.addColorStop(0.0, 'rgba(15, 22, 33, 0.0)');
   vFade.addColorStop(0.48, 'rgba(15, 22, 33, 0.35)');
@@ -824,18 +797,14 @@ export function createOnTheRunGlassTexture() {
   ctx.fillStyle = vFade;
   ctx.fillRect(0, 0, w, h);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    anisotropy: 4,
+    colorSpace: THREE.SRGBColorSpace,
+  });
 }
 
-/**
- * Miniclip "On The Run" style painted Front Fascia texture (grille, headlights + amber corners,
- * lower air intake dam, fog lights & crisp license plate!).
- */
 export function createFrontFasciaTexture() {
   const w = 256;
   const h = 128;
@@ -844,11 +813,9 @@ export function createFrontFasciaTexture() {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  // Subtle dark bumper backing
   ctx.fillStyle = '#1b1f26';
   ctx.fillRect(0, 0, w, h);
 
-  // Upper slatted dark radiator grille with chrome surround & center badge bar
   ctx.fillStyle = '#0e1116';
   ctx.fillRect(58, 12, 140, 44);
   ctx.strokeStyle = '#94a3b8';
@@ -858,7 +825,6 @@ export function createFrontFasciaTexture() {
   for (let y = 18; y <= 48; y += 8) {
     ctx.fillRect(62, y, 132, 3);
   }
-  // Center chrome grille bar + emblem
   ctx.fillStyle = '#cbd5e1';
   ctx.fillRect(60, 31, 136, 5);
   ctx.fillStyle = '#f8fafc';
@@ -866,7 +832,6 @@ export function createFrontFasciaTexture() {
   ctx.arc(128, 33.5, 6, 0, Math.PI * 2);
   ctx.fill();
 
-  // Left & Right oversized expressive cartoon headlights + bright amber corner blinkers
   const drawHeadlight = (x, flip) => {
     const g = ctx.createLinearGradient(x, 10, x, 58);
     g.addColorStop(0, '#ffffff');
@@ -874,29 +839,25 @@ export function createFrontFasciaTexture() {
     g.addColorStop(1, '#dbeafe');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.roundRect(x, 10, 56, 46, 12);
+    traceRoundRect(ctx, x, 10, 56, 46, 12);
     ctx.fill();
-    // Bright cartoon specular dot
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(flip ? x + 20 : x + 36, 24, 7, 0, Math.PI * 2);
     ctx.fill();
-    // Chunky amber outer blinker corner
     ctx.fillStyle = '#f59e0b';
     ctx.beginPath();
-    ctx.roundRect(flip ? x + 42 : x, 10, 14, 46, 6);
+    traceRoundRect(ctx, flip ? x + 42 : x, 10, 14, 46, 6);
     ctx.fill();
-    // Bold dark cartoon housing frame
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.roundRect(x, 10, 56, 46, 12);
+    traceRoundRect(ctx, x, 10, 56, 46, 12);
     ctx.stroke();
   };
   drawHeadlight(4, false);
   drawHeadlight(w - 60, true);
 
-  // Lower air-dam intake + twin recessed yellow-white fog lamps + license plate
   ctx.fillStyle = '#11151c';
   ctx.fillRect(20, 72, 216, 42);
   ctx.fillStyle = '#262d38';
@@ -904,12 +865,10 @@ export function createFrontFasciaTexture() {
     ctx.fillRect(26, y, 204, 3);
   }
 
-  // Twin fog lights
   ctx.fillStyle = '#fef08a';
   ctx.fillRect(24, 78, 26, 22);
   ctx.fillRect(w - 50, 78, 26, 22);
 
-  // License plate center
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(92, 76, 72, 30);
   ctx.strokeStyle = '#334155';
@@ -921,15 +880,9 @@ export function createFrontFasciaTexture() {
   ctx.textBaseline = 'middle';
   ctx.fillText('PARKIT', 128, 92);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, { colorSpace: THREE.SRGBColorSpace });
 }
 
-/**
- * Miniclip "On The Run" style painted Rear Fascia texture (wrap-around red/amber taillights,
- * reverse lenses, dark trim strip, PARKIT plate & dual chrome exhausts!).
- */
 export function createRearFasciaTexture() {
   const w = 256;
   const h = 128;
@@ -938,25 +891,19 @@ export function createRearFasciaTexture() {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  // Dark sporty lower bumper & trunk recess backing
   ctx.fillStyle = '#1f242d';
   ctx.fillRect(0, 0, w, h);
 
-  // Upper dark smoked trim bar connecting taillights
   ctx.fillStyle = '#141820';
   ctx.fillRect(8, 12, w - 16, 40);
 
-  // Left & Right classic red/amber/white taillight clusters
   const drawTail = (x, flip) => {
     ctx.fillStyle = '#dc2626';
     ctx.fillRect(x, 14, 56, 36);
-    // Bright brake lens highlight
     ctx.fillStyle = '#ef4444';
     ctx.fillRect(x + 4, 18, 48, 12);
-    // Amber outer turn signal
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(flip ? x + 42 : x, 32, 14, 16);
-    // White inner reverse lamp
     ctx.fillStyle = '#f1f5f9';
     ctx.fillRect(flip ? x + 4 : x + 36, 32, 16, 14);
     ctx.strokeStyle = '#0f172a';
@@ -966,7 +913,6 @@ export function createRearFasciaTexture() {
   drawTail(8, false);
   drawTail(w - 64, true);
 
-  // Recessed rear license plate
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(92, 34, 72, 32);
   ctx.strokeStyle = '#334155';
@@ -978,7 +924,6 @@ export function createRearFasciaTexture() {
   ctx.textBaseline = 'middle';
   ctx.fillText('PARKIT', 128, 51);
 
-  // Lower dark diffuser + twin chrome exhaust tips
   ctx.fillStyle = '#11151c';
   ctx.fillRect(16, 84, w - 32, 32);
   for (const ex of [44, w - 44]) {
@@ -992,14 +937,9 @@ export function createRearFasciaTexture() {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, { colorSpace: THREE.SRGBColorSpace });
 }
 
-/**
- * Clean matte dark charcoal low-poly asphalt texture.
- */
 export function createCleanAsphaltTexture() {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -1007,34 +947,955 @@ export function createCleanAsphaltTexture() {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#3b3f47';
-  ctx.fillRect(0, 0, size, size);
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
 
   let s = 2026;
   const rand = () => {
     s = (s * 16807) % 2147483647;
     return (s - 1) / 2147483646;
   };
-  for (let i = 0; i < 650; i++) {
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n1 = rand();
+    const n2 = rand();
+    const fine = (n1 + n2 - 1.0) * 16;
+    const pit = rand() < 0.14 ? -(6 + rand() * 10) : 0;
+    const stone = rand() < 0.08 ? (4 + rand() * 8) : 0;
+    const warm = (rand() - 0.5) * 4;
+    const base = 53 + fine + pit + stone;
+    const p = i * 4;
+    data[p] = Math.max(24, Math.min(84, Math.round(base + warm)));
+    data[p + 1] = Math.max(26, Math.min(87, Math.round(base + 3 + warm * 0.4)));
+    data[p + 2] = Math.max(30, Math.min(94, Math.round(base + 8)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 6500; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const sz = 1 + rand() * 2;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.05)';
+    const roll = rand();
+    const sz = roll > 0.7 ? 2.2 : 1.5;
+    if (roll < 0.56) {
+      ctx.fillStyle = `rgba(18, 20, 25, ${0.18 + rand() * 0.18})`;
+    } else if (roll < 0.92) {
+      ctx.fillStyle = `rgba(82, 87, 96, ${0.14 + rand() * 0.12})`;
+    } else {
+      ctx.fillStyle = `rgba(104, 102, 98, ${0.12 + rand() * 0.08})`;
+    }
     ctx.fillRect(x, y, sz, sz);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  for (let i = 0; i < 38; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 34 + rand() * 72;
+    const isLight = rand() > 0.48;
+    const alpha = 0.04 + rand() * 0.045;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+      g.addColorStop(0, isLight ? `rgba(110,116,126,${alpha})` : `rgba(14,16,20,${alpha * 1.35})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  const patches = [
+    { x: 76, y: 112, w: 92, h: 64, shade: 'rgba(24,27,33,0.34)' },
+    { x: 318, y: 344, w: 108, h: 54, shade: 'rgba(62,67,76,0.22)' },
+  ];
+  for (const p of patches) {
+    ctx.fillStyle = p.shade;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.strokeStyle = 'rgba(15, 17, 22, 0.56)';
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+  }
+
+  for (let i = 0; i < 9; i++) {
+    const ox = rand() * size;
+    const oy = rand() * size;
+    const rx = 10 + rand() * 20;
+    const ry = 8 + rand() * 16;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(ox, oy, 2, ox, oy, Math.max(rx, ry));
+      g.addColorStop(0, 'rgba(12, 14, 18, 0.24)');
+      g.addColorStop(0.6, 'rgba(16, 18, 23, 0.08)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(ox, oy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  const drawCrack = (startX, startY, angle, steps, stepLen, width) => {
+    const pts = [[startX, startY]];
+    let cx = startX;
+    let cy = startY;
+    let a = angle;
+    for (let i = 0; i < steps; i++) {
+      a += (rand() - 0.5) * 0.72;
+      cx += Math.cos(a) * (stepLen * (0.7 + rand() * 0.6));
+      cy += Math.sin(a) * (stepLen * (0.7 + rand() * 0.6));
+      pts.push([cx, cy]);
+    }
+    drawWrapped(() => {
+      ctx.strokeStyle = 'rgba(95, 102, 112, 0.14)';
+      ctx.lineWidth = width + 1.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + 1, pts[0][1] + 1);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + 1, pts[i][1] + 1);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(12, 14, 19, 0.8)';
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    });
+    return pts;
+  };
+
+  const crackSeeds = [
+    [54, 48, 0.45, 12, 14, 2.0],
+    [260, 88, 1.95, 11, 13, 1.8],
+    [418, 175, 2.6, 13, 12, 1.9],
+    [138, 320, -0.55, 12, 14, 2.1],
+    [352, 438, -2.25, 10, 12, 1.6],
+    [224, 240, 0.9, 8, 11, 1.4],
+  ];
+  for (const [sx, sy, ang, st, sl, w] of crackSeeds) {
+    const pts = drawCrack(sx, sy, ang, st, sl, w);
+    if (pts.length > 5) {
+      const fork = pts[Math.floor(pts.length * 0.48)];
+      drawCrack(fork[0], fork[1], ang + (rand() > 0.5 ? 0.85 : -0.85), 5, 9, w * 0.62);
+    }
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
 }
 
-/**
- * Soft rounded-rectangle ambient occlusion contact shadow tightly grounded beneath vehicles
- * (matches rectangular vehicle footprint cleanly without an oversized circular halo!).
- */
+export function createAsphaltBumpTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
+
+  let s = 2026;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n1 = rand();
+    const n2 = rand();
+    const fine = (n1 + n2 - 1.0) * 68;
+    const pit = rand() < 0.14 ? -(30 + rand() * 38) : 0;
+    const stone = rand() < 0.08 ? (22 + rand() * 36) : 0;
+    rand();
+    const v = Math.max(18, Math.min(242, Math.round(128 + fine + pit + stone)));
+    const p = i * 4;
+    data[p] = v;
+    data[p + 1] = v;
+    data[p + 2] = v;
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 6500; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const roll = rand();
+    const sz = roll > 0.7 ? 2.2 : 1.5;
+    const v = roll < 0.56 ? Math.floor(45 + rand() * 45) : Math.floor(165 + rand() * 65);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, y, sz, sz);
+  }
+
+  for (let i = 0; i < 38 * 5 + 9 * 5; i++) rand();
+
+  ctx.strokeStyle = '#242424';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(77, 113, 90, 62);
+  ctx.strokeRect(319, 345, 106, 52);
+
+  const drawCrackBump = (startX, startY, angle, steps, stepLen, width) => {
+    const pts = [[startX, startY]];
+    let cx = startX;
+    let cy = startY;
+    let a = angle;
+    for (let i = 0; i < steps; i++) {
+      a += (rand() - 0.5) * 0.72;
+      cx += Math.cos(a) * (stepLen * (0.7 + rand() * 0.6));
+      cy += Math.sin(a) * (stepLen * (0.7 + rand() * 0.6));
+      pts.push([cx, cy]);
+    }
+    drawWrapped(() => {
+      ctx.strokeStyle = '#141414';
+      ctx.lineWidth = width + 0.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    });
+    return pts;
+  };
+
+  const crackSeeds = [
+    [54, 48, 0.45, 12, 14, 2.0],
+    [260, 88, 1.95, 11, 13, 1.8],
+    [418, 175, 2.6, 13, 12, 1.9],
+    [138, 320, -0.55, 12, 14, 2.1],
+    [352, 438, -2.25, 10, 12, 1.6],
+    [224, 240, 0.9, 8, 11, 1.4],
+  ];
+  for (const [sx, sy, ang, st, sl, w] of crackSeeds) {
+    const pts = drawCrackBump(sx, sy, ang, st, sl, w);
+    if (pts.length > 5) {
+      const fork = pts[Math.floor(pts.length * 0.48)];
+      drawCrackBump(fork[0], fork[1], ang + (rand() > 0.5 ? 0.85 : -0.85), 5, 9, w * 0.62);
+    }
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+  });
+}
+
+export function createConcreteTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
+
+  let s = 7331;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 14;
+    const pore = rand() < 0.045 ? -(12 + rand() * 14) : 0;
+    const sand = (rand() - 0.5) * 4;
+    const base = 216 + n + pore;
+    const p = i * 4;
+    data[p] = Math.max(150, Math.min(242, Math.round(base + sand)));
+    data[p + 1] = Math.max(152, Math.min(243, Math.round(base + 1 + sand * 0.4)));
+    data[p + 2] = Math.max(155, Math.min(245, Math.round(base + 3)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 44; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 28 + rand() * 68;
+    const isDark = rand() > 0.42;
+    const alpha = 0.045 + rand() * 0.05;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+      g.addColorStop(0, isDark ? `rgba(115,122,130,${alpha})` : `rgba(248,250,252,${alpha * 0.9})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const sz = 1 + rand() * 1.6;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(95, 102, 112, 0.14)' : 'rgba(245, 247, 250, 0.16)';
+    ctx.fillRect(x, y, sz, sz);
+  }
+
+  const step = size / 4;
+  for (let i = 0; i < 4; i++) {
+    const pos = i * step;
+    ctx.fillStyle = 'rgba(105, 112, 122, 0.14)';
+    ctx.fillRect(pos - 3, 0, 6, size);
+    ctx.fillRect(0, pos - 3, size, 6);
+    ctx.fillStyle = 'rgba(72, 80, 92, 0.42)';
+    ctx.fillRect(pos, 0, 2, size);
+    ctx.fillRect(0, pos, size, 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(pos + 2, 0, 1.5, size);
+    ctx.fillRect(0, pos + 2, size, 1.5);
+  }
+
+  const drawHairline = (sx, sy, ang, steps) => {
+    const pts = [[sx, sy]];
+    let cx = sx;
+    let cy = sy;
+    let a = ang;
+    for (let i = 0; i < steps; i++) {
+      a += (rand() - 0.5) * 0.65;
+      cx += Math.cos(a) * (8 + rand() * 7);
+      cy += Math.sin(a) * (8 + rand() * 7);
+      pts.push([cx, cy]);
+    }
+    drawWrapped(() => {
+      ctx.strokeStyle = 'rgba(82, 88, 98, 0.46)';
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    });
+  };
+  drawHairline(92, 168, 0.35, 9);
+  drawHairline(342, 74, 2.2, 8);
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
+export function createConcreteBumpTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  let s = 7331;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 42;
+    const pore = rand() < 0.045 ? -(45 + rand() * 38) : 0;
+    rand();
+    const v = Math.max(24, Math.min(235, Math.round(134 + n + pore)));
+    const p = i * 4;
+    data[p] = v;
+    data[p + 1] = v;
+    data[p + 2] = v;
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const step = size / 4;
+  ctx.fillStyle = '#2e2e2e';
+  for (let i = 0; i < 4; i++) {
+    const pos = i * step;
+    ctx.fillRect(pos, 0, 2.5, size);
+    ctx.fillRect(0, pos, size, 2.5);
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+  });
+}
+
+export function createPouredConcreteTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
+
+  let s = 4815;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const rowBias = new Float32Array(size);
+  for (let y = 0; y < size; y++) {
+    rowBias[y] = (rand() - 0.5) * 3.8;
+  }
+  for (let y = 0; y < size; y++) {
+    const rb = rowBias[y];
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const n = (rand() + rand() - 1.0) * 15;
+      const pit = rand() < 0.055 ? -(12 + rand() * 15) : 0;
+      const grit = rand() < 0.06 ? (4 + rand() * 6) : 0;
+      const warm = (rand() - 0.5) * 3.5;
+      const base = 204 + n + rb + pit + grit;
+      const p = i * 4;
+      data[p] = Math.max(140, Math.min(235, Math.round(base + warm)));
+      data[p + 1] = Math.max(142, Math.min(237, Math.round(base + 2 + warm * 0.4)));
+      data[p + 2] = Math.max(146, Math.min(241, Math.round(base + 5)));
+      data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 42; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 36 + rand() * 82;
+    const isDark = rand() > 0.44;
+    const alpha = 0.038 + rand() * 0.04;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+      g.addColorStop(0, isDark ? `rgba(74,80,90,${alpha})` : `rgba(244,247,250,${alpha * 0.85})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
+export function createPouredConcreteBumpTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  let s = 4815;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const rowBias = new Float32Array(size);
+  for (let y = 0; y < size; y++) {
+    rowBias[y] = (rand() - 0.5) * 12;
+  }
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let y = 0; y < size; y++) {
+    const rb = rowBias[y];
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const n = (rand() + rand() - 1.0) * 48;
+      const pit = rand() < 0.055 ? -(44 + rand() * 40) : 0;
+      const grit = rand() < 0.06 ? (16 + rand() * 22) : 0;
+      rand();
+      const v = Math.max(24, Math.min(236, Math.round(132 + n + rb + pit + grit)));
+      const p = i * 4;
+      data[p] = v;
+      data[p + 1] = v;
+      data[p + 2] = v;
+      data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+  });
+}
+
+export function createLotConcreteWearTexture(width, height, seedStr = 'lot_wear', bays = []) {
+  const aspect = height / Math.max(8, width);
+  const wPx = _isMobileGPU ? 512 : 1024;
+  const hPx = _isMobileGPU ? (aspect < 0.72 ? 256 : 512) : (aspect < 0.72 ? 512 : 1024);
+  const canvas = document.createElement('canvas');
+  canvas.width = wPx;
+  canvas.height = hPx;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, wPx, hPx);
+
+  const rand = makePanelRng(`concrete_wear_${seedStr}`);
+
+  for (let i = 0; i < 32; i++) {
+    const cx = rand() * wPx;
+    const cy = rand() * hPx;
+    const rx = 60 + rand() * 155;
+    const ry = 50 + rand() * 135;
+    const isDark = rand() > 0.36;
+    const alpha = 0.065 + rand() * 0.08;
+    const g = ctx.createRadialGradient(cx, cy, Math.min(rx, ry) * 0.1, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, isDark ? `rgba(26,30,38,${alpha})` : `rgba(218,224,232,${alpha * 0.6})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 6; i++) {
+    const cx = 70 + rand() * (wPx - 140);
+    const cy = 70 + rand() * (hPx - 140);
+    const r = 34 + rand() * 64;
+    ctx.save();
+    ctx.beginPath();
+    const verts = 7 + Math.floor(rand() * 4);
+    for (let v = 0; v < verts; v++) {
+      const a = (v / verts) * Math.PI * 2;
+      const rr = r * (0.7 + rand() * 0.55);
+      const px = cx + Math.cos(a) * rr;
+      const py = cy + Math.sin(a) * rr;
+      if (v === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = rand() > 0.45 ? 'rgba(32, 36, 44, 0.14)' : 'rgba(182, 190, 200, 0.1)';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const pxPerMeterX = wPx / Math.max(8, width);
+  const pxPerMeterZ = hPx / Math.max(8, height);
+  for (const b of bays || []) {
+    if (rand() > 0.55) continue;
+    const bx = (b.x + width * 0.5) * pxPerMeterX + (rand() - 0.5) * 14;
+    const bz = (b.z + height * 0.5) * pxPerMeterZ + (rand() - 0.5) * 14;
+    const rad = 12 + rand() * 18;
+    const g = ctx.createRadialGradient(bx, bz, 2, bx, bz, rad);
+    g.addColorStop(0, `rgba(18, 20, 26, ${0.22 + rand() * 0.12})`);
+    g.addColorStop(0.55, 'rgba(26, 30, 38, 0.08)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(bx, bz, rad * (0.8 + rand() * 0.4), rad * (0.7 + rand() * 0.4), rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const drawOrganicCrack = (startX, startY, angle, steps, stepLen, lineW) => {
+    const pts = [[startX, startY]];
+    let cx = startX;
+    let cy = startY;
+    let a = angle;
+    for (let i = 0; i < steps; i++) {
+      a += (rand() - 0.5) * 0.78;
+      cx += Math.cos(a) * (stepLen * (0.65 + rand() * 0.7));
+      cy += Math.sin(a) * (stepLen * (0.65 + rand() * 0.7));
+      if (cx < 8 || cx > wPx - 8 || cy < 8 || cy > hPx - 8) break;
+      pts.push([cx, cy]);
+    }
+    if (pts.length < 3) return pts;
+
+    ctx.strokeStyle = 'rgba(215, 222, 232, 0.18)';
+    ctx.lineWidth = lineW + 1.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] + 1, pts[0][1] + 1);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + 1, pts[i][1] + 1);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(20, 24, 30, 0.74)';
+    ctx.lineWidth = lineW;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+    return pts;
+  };
+
+  const crackCount = width >= 40 ? 11 : 8;
+  for (let i = 0; i < crackCount; i++) {
+    const sx = 44 + rand() * (wPx - 88);
+    const sy = 44 + rand() * (hPx - 88);
+    const ang = rand() * Math.PI * 2;
+    const pts = drawOrganicCrack(sx, sy, ang, 10 + Math.floor(rand() * 8), 14, 1.5 + rand() * 0.75);
+    if (pts.length > 5 && rand() > 0.25) {
+      const fk = pts[Math.floor(pts.length * (0.35 + rand() * 0.3))];
+      drawOrganicCrack(fk[0], fk[1], ang + (rand() > 0.5 ? 0.85 : -0.85), 5 + Math.floor(rand() * 4), 10, 1.05);
+    }
+    if (pts.length > 9 && rand() > 0.55) {
+      const fk2 = pts[Math.floor(pts.length * 0.72)];
+      drawOrganicCrack(fk2[0], fk2[1], ang + (rand() > 0.5 ? -0.75 : 0.75), 4 + Math.floor(rand() * 3), 9, 0.9);
+    }
+  }
+
+  return canvasToDataTexture(canvas, {
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
+export function createGrassTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
+
+  let s = 8675;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 18;
+    const soil = rand() < 0.06 ? -(12 + rand() * 14) : 0;
+    const base = 216 + n + soil;
+    const warm = (rand() - 0.5) * 6;
+    const p = i * 4;
+    data[p] = Math.max(150, Math.min(242, Math.round(base - 4 + warm)));
+    data[p + 1] = Math.max(162, Math.min(248, Math.round(base + 8)));
+    data[p + 2] = Math.max(145, Math.min(234, Math.round(base - 8 - warm * 0.4)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 48; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rx = 28 + rand() * 68;
+    const ry = 24 + rand() * 62;
+    const isLight = rand() > 0.46;
+    const alpha = 0.06 + rand() * 0.07;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(rx, ry));
+      g.addColorStop(
+        0,
+        isLight ? `rgba(244, 250, 224, ${alpha})` : `rgba(82, 118, 76, ${alpha * 1.25})`
+      );
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 2400; i++) {
+    const bx = rand() * size;
+    const by = rand() * size;
+    const blades = 2 + Math.floor(rand() * 3);
+    const isDark = rand() < 0.52;
+    ctx.strokeStyle = isDark
+      ? `rgba(72, 108, 66, ${0.18 + rand() * 0.18})`
+      : `rgba(242, 252, 222, ${0.16 + rand() * 0.16})`;
+    ctx.lineWidth = 1.1 + rand() * 0.8;
+    for (let b = 0; b < blades; b++) {
+      const ox = (b - (blades - 1) * 0.5) * 2.1;
+      const len = 4.0 + rand() * 5.2;
+      const lean = (rand() - 0.5) * 3.2;
+      const drawBlade = (tx, ty) => {
+        ctx.beginPath();
+        ctx.moveTo(tx + ox, ty);
+        ctx.lineTo(tx + ox + lean, ty - len);
+        ctx.stroke();
+      };
+      drawBlade(bx, by);
+      if (bx < 12) drawBlade(bx + size, by);
+      if (bx > size - 12) drawBlade(bx - size, by);
+      if (by < 12) drawBlade(bx, by + size);
+      if (by > size - 12) drawBlade(bx, by - size);
+    }
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
+export function createGrassBumpTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  let s = 8675;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 52;
+    const soil = rand() < 0.06 ? -(32 + rand() * 34) : 0;
+    rand();
+    const v = Math.max(24, Math.min(238, Math.round(128 + n + soil)));
+    const p = i * 4;
+    data[p] = v;
+    data[p + 1] = v;
+    data[p + 2] = v;
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 1200; i++) {
+    const bx = rand() * size;
+    const by = rand() * size;
+    const len = 4 + rand() * 5;
+    const lean = (rand() - 0.5) * 3;
+    const v = Math.floor(170 + rand() * 65);
+    ctx.strokeStyle = `rgb(${v},${v},${v})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + lean, by - len);
+    ctx.stroke();
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+  });
+}
+
+export function createDirtTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const drawWrapped = (fn) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        fn();
+        ctx.restore();
+      }
+    }
+  };
+
+  let s = 6143;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 20;
+    const clod = rand() < 0.08 ? -(10 + rand() * 14) : 0;
+    const grit = rand() < 0.07 ? (8 + rand() * 11) : 0;
+    const tint = (rand() - 0.5) * 6;
+    const base = 152 + n + clod + grit;
+    const p = i * 4;
+    data[p] = Math.max(85, Math.min(205, Math.round(base + 12 + tint)));
+    data[p + 1] = Math.max(70, Math.min(182, Math.round(base - 14 + tint * 0.4)));
+    data[p + 2] = Math.max(48, Math.min(148, Math.round(base - 44 - tint * 0.3)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 46; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rx = 32 + rand() * 78;
+    const ry = 26 + rand() * 68;
+    const isLight = rand() > 0.48;
+    const alpha = 0.065 + rand() * 0.075;
+    drawWrapped(() => {
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(rx, ry));
+      g.addColorStop(
+        0,
+        isLight ? `rgba(218, 194, 152, ${alpha})` : `rgba(88, 66, 42, ${alpha * 1.25})`
+      );
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  for (let i = 0; i < 3800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const roll = rand();
+    const sz = roll > 0.85 ? 2.8 : roll > 0.45 ? 1.8 : 1.2;
+    if (roll < 0.42) {
+      ctx.fillStyle = `rgba(74, 54, 34, ${0.22 + rand() * 0.18})`;
+    } else if (roll < 0.78) {
+      ctx.fillStyle = `rgba(132, 118, 98, ${0.2 + rand() * 0.16})`;
+    } else {
+      ctx.fillStyle = `rgba(204, 188, 158, ${0.2 + rand() * 0.16})`;
+    }
+    ctx.fillRect(x, y, sz, sz * (0.75 + rand() * 0.5));
+  }
+
+  const drawEarthVein = (sx, sy, ang, steps) => {
+    const pts = [[sx, sy]];
+    let cx = sx;
+    let cy = sy;
+    let a = ang;
+    for (let i = 0; i < steps; i++) {
+      a += (rand() - 0.5) * 0.85;
+      cx += Math.cos(a) * (7 + rand() * 8);
+      cy += Math.sin(a) * (7 + rand() * 8);
+      pts.push([cx, cy]);
+    }
+    drawWrapped(() => {
+      ctx.strokeStyle = 'rgba(72, 52, 32, 0.34)';
+      ctx.lineWidth = 1.3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    });
+  };
+  for (let i = 0; i < 8; i++) {
+    drawEarthVein(rand() * size, rand() * size, rand() * Math.PI * 2, 7 + Math.floor(rand() * 5));
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
+export function createDirtBumpTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  let s = 6143;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 58;
+    const clod = rand() < 0.08 ? -(34 + rand() * 38) : 0;
+    const grit = rand() < 0.07 ? (24 + rand() * 34) : 0;
+    rand();
+    const v = Math.max(18, Math.min(242, Math.round(128 + n + clod + grit)));
+    const p = i * 4;
+    data[p] = v;
+    data[p + 1] = v;
+    data[p + 2] = v;
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 46 * 6; i++) rand();
+  for (let i = 0; i < 3800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const roll = rand();
+    const sz = roll > 0.85 ? 2.8 : roll > 0.45 ? 1.8 : 1.2;
+    const v = roll < 0.42 ? Math.floor(42 + rand() * 44) : Math.floor(170 + rand() * 68);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, y, sz, sz * (0.75 + rand() * 0.5));
+  }
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 8,
+  });
+}
+
 let _cachedShadowTex = null;
 export function getContactShadowTex() {
   if (_cachedShadowTex) return _cachedShadowTex;
@@ -1046,17 +1907,16 @@ export function getContactShadowTex() {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
 
-  // Soft multi-pass rounded rectangle AO shadow matching car/truck footprint
   ctx.save();
   ctx.shadowColor = 'rgba(8, 11, 18, 0.55)';
   ctx.shadowBlur = 18;
   ctx.fillStyle = 'rgba(8, 11, 18, 0.42)';
   ctx.beginPath();
-  ctx.roundRect(22, 22, w - 44, h - 44, 22);
+  traceRoundRect(ctx, 22, 22, w - 44, h - 44, 22);
   ctx.fill();
   ctx.restore();
 
-  _cachedShadowTex = new THREE.CanvasTexture(canvas);
+  _cachedShadowTex = canvasToDataTexture(canvas);
   return _cachedShadowTex;
 }
 

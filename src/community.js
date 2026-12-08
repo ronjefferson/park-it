@@ -1,29 +1,11 @@
-// Reddit Devvit Web community & persistence adapter for ParkIt.
-// Talks to same-origin `/api/*` endpoints (Reddit Devvit Web Redis backend in production,
-// local Vite Express+LocalRedis middleware in `npm run dev`), and seamlessly falls back
-// to localStorage + seeded rivals if played purely offline/statically.
-
-import { createSeededRng, getTodayUTCKey, getDailyNumber, getDailyTheme } from './daily.js';
+import { getTodayUTCKey, getDailyNumber, getDailyTheme } from './daily.js';
+import { MAX_DAILY_ATTEMPTS, calculateLevelPoints } from './shop.js';
 
 const STREAK_KEY = 'parkit_streak_v1';
-const DAILY_LOCAL_BOARD_KEY = 'parkit_daily_board_v1';
+const DAILY_LOCAL_BOARD_KEY = 'parkit_daily_board_v2';
+const TOTALS_LOCAL_KEY = 'parkit_totals_v1';
 const GHOST_KEY = 'parkit_ghosts_v1';
 const PLAYER_NAME_KEY = 'parkit_username_v1';
-
-const RIVAL_HANDLES = [
-  'u/ParallelPanda',
-  'u/ValetViper',
-  'u/ReverseKing',
-  'u/NoBrakeJoe',
-  'u/CurbWhisperer',
-  'u/EighteenWheeler',
-  'u/ClutchMaster99',
-  'u/ZeroBumpZoe',
-  'u/ApexParker',
-  'u/SmoothOperator',
-  'u/DockBoss42',
-  'u/MirrorCheck',
-];
 
 const backendState = {
   checked: false,
@@ -78,7 +60,6 @@ export function setPlayerUsername(name) {
   try {
     localStorage.setItem(PLAYER_NAME_KEY, name);
   } catch {
-    // Ignore
   }
 }
 
@@ -93,29 +74,108 @@ function cacheStreakState(streakObj) {
       })
     );
   } catch {
-    // Ignore
   }
 }
 
-function cacheDailyResult(modeId, dateKey, result) {
-  if (!result || typeof result !== 'object') return;
+function defaultDailyProgress() {
+  return {
+    attemptsUsed: 0,
+    attempts: [],
+    bestPoints: 0,
+    totalTime: null,
+    rawTime: null,
+    penaltySec: 0,
+    bumps: 0,
+    alignPct: 0,
+    stars: 0,
+  };
+}
+
+function normalizeDailyProgress(raw) {
+  if (!raw || typeof raw !== 'object') return defaultDailyProgress();
+  const attempts = Array.isArray(raw.attempts) ? raw.attempts.slice(0, MAX_DAILY_ATTEMPTS) : [];
+  const attemptsUsed = Math.max(
+    attempts.length,
+    Math.min(MAX_DAILY_ATTEMPTS, Math.floor(Number(raw.attemptsUsed) || 0))
+  );
+  return {
+    attemptsUsed,
+    attempts,
+    bestPoints: Math.max(0, Math.floor(Number(raw.bestPoints ?? raw.points) || 0)),
+    totalTime: typeof raw.totalTime === 'number' ? raw.totalTime : null,
+    rawTime: typeof raw.rawTime === 'number' ? raw.rawTime : null,
+    penaltySec: typeof raw.penaltySec === 'number' ? raw.penaltySec : 0,
+    bumps: typeof raw.bumps === 'number' ? raw.bumps : 0,
+    alignPct: typeof raw.alignPct === 'number' ? raw.alignPct : 0,
+    stars: typeof raw.stars === 'number' ? raw.stars : 0,
+  };
+}
+
+function cacheDailyProgress(modeId, dateKey, progressObj) {
+  if (!progressObj || typeof progressObj !== 'object') return;
   try {
     const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
     const key = `${modeId}_${dateKey}`;
-    const prev = localData[key];
-    if (!prev || result.totalTime <= prev.totalTime) {
-      localData[key] = result;
-      localStorage.setItem(DAILY_LOCAL_BOARD_KEY, JSON.stringify(localData));
-    }
+    localData[key] = normalizeDailyProgress(progressObj);
+    localStorage.setItem(DAILY_LOCAL_BOARD_KEY, JSON.stringify(localData));
   } catch {
-    // Ignore
   }
 }
 
-/**
- * Hydrate authenticated Reddit user identity, coins, skins, streak, practice records,
- * and today's daily results from the Devvit Web Redis backend.
- */
+function defaultTotalsState() {
+  return {
+    car: { totalPoints: 0, daysPlayed: 0 },
+    truck: { totalPoints: 0, daysPlayed: 0 },
+  };
+}
+
+export function getPlayerTotals() {
+  try {
+    const raw = safeParse(localStorage.getItem(TOTALS_LOCAL_KEY), null);
+    if (!raw || typeof raw !== 'object') return defaultTotalsState();
+    return {
+      car: {
+        totalPoints: Math.max(0, Math.floor(Number(raw.car?.totalPoints) || 0)),
+        daysPlayed: Math.max(0, Math.floor(Number(raw.car?.daysPlayed) || 0)),
+      },
+      truck: {
+        totalPoints: Math.max(0, Math.floor(Number(raw.truck?.totalPoints) || 0)),
+        daysPlayed: Math.max(0, Math.floor(Number(raw.truck?.daysPlayed) || 0)),
+      },
+    };
+  } catch {
+    return defaultTotalsState();
+  }
+}
+
+function cachePlayerTotals(totals) {
+  if (!totals || typeof totals !== 'object') return;
+  try {
+    const clean = {
+      car: {
+        totalPoints: Math.max(0, Math.floor(Number(totals.car?.totalPoints) || 0)),
+        daysPlayed: Math.max(0, Math.floor(Number(totals.car?.daysPlayed) || 0)),
+      },
+      truck: {
+        totalPoints: Math.max(0, Math.floor(Number(totals.truck?.totalPoints) || 0)),
+        daysPlayed: Math.max(0, Math.floor(Number(totals.truck?.daysPlayed) || 0)),
+      },
+    };
+    localStorage.setItem(TOTALS_LOCAL_KEY, JSON.stringify(clean));
+  } catch {
+  }
+}
+
+export function getDailyProgress(modeId, dateKey = getTodayUTCKey()) {
+  const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
+  return normalizeDailyProgress(localData[`${modeId}_${dateKey}`]);
+}
+
+export function getPlayerDailyResult(modeId, dateKey = getTodayUTCKey()) {
+  const prog = getDailyProgress(modeId, dateKey);
+  return prog.bestPoints > 0 ? prog : null;
+}
+
 export async function bootstrapPlayerData() {
   const res = await apiFetch('/api/bootstrap');
   backendState.checked = true;
@@ -138,8 +198,11 @@ export async function bootstrapPlayerData() {
     cacheStreakState(data.streak);
   }
   if (data.todayKey && data.dailyResults) {
-    if (data.dailyResults.car) cacheDailyResult('car', data.todayKey, data.dailyResults.car);
-    if (data.dailyResults.truck) cacheDailyResult('truck', data.todayKey, data.dailyResults.truck);
+    if (data.dailyResults.car) cacheDailyProgress('car', data.todayKey, data.dailyResults.car);
+    if (data.dailyResults.truck) cacheDailyProgress('truck', data.todayKey, data.dailyResults.truck);
+  }
+  if (data.totals) {
+    cachePlayerTotals(data.totals);
   }
   if (data.topRivals) {
     backendState.liveRivals = {
@@ -151,109 +214,56 @@ export async function bootstrapPlayerData() {
   return { ok: true, ...data };
 }
 
-/**
- * Deterministic daily rival leaderboard filler so solo/new subreddits always have competitive times.
- */
-function generateSeededRivals(modeId, dateKey, parTime) {
-  const rng = createSeededRng(`rivals_${modeId}_${dateKey}`);
-  const pool = [...RIVAL_HANDLES];
-  const entries = [];
-  for (let i = 0; i < 6; i++) {
-    const pickIdx = Math.floor(rng() * pool.length);
-    const username = pool.splice(pickIdx, 1)[0];
-    const factor = 0.78 + i * 0.1 + (rng() - 0.5) * 0.05;
-    const totalTime = Number((parTime * factor).toFixed(2));
-    const bumps = i < 2 ? 0 : rng() > 0.6 ? 1 : 0;
-    const alignPct = Math.round(86 + rng() * 13);
-    entries.push({
-      username,
-      totalTime,
-      bumps,
-      alignPct,
-      isPlayer: false,
-      isBot: true,
-    });
-  }
-  entries.sort((a, b) => a.totalTime - b.totalTime);
-  return entries;
-}
-
-function mergeWithSeededRivals(realEntries, modeId, dateKey, parTime) {
-  const list = Array.isArray(realEntries) ? [...realEntries] : [];
-  if (list.length < 6) {
-    const takenNames = new Set(list.map((e) => e.username.toLowerCase()));
-    const rivals = generateSeededRivals(modeId, dateKey, parTime);
-    for (const r of rivals) {
-      if (!takenNames.has(r.username.toLowerCase())) {
-        list.push(r);
-      }
-    }
-  }
-  list.sort((a, b) => a.totalTime - b.totalTime);
-  return list.slice(0, 15);
-}
-
-export function getRivalNamesForToday(modeId, dateKey = getTodayUTCKey()) {
+export function getRivalNamesForToday(modeId) {
   const live = backendState.liveRivals[modeId === 'truck' ? 'truck' : 'car'] || [];
-  const rng = createSeededRng(`rivals_${modeId}_${dateKey}`);
-  const pool = [...RIVAL_HANDLES];
-  const out = [...live];
-  const seen = new Set(out.map((n) => n.toLowerCase()));
-  while (out.length < 5 && pool.length > 0) {
-    const idx = Math.floor(rng() * pool.length);
-    const pick = pool.splice(idx, 1)[0];
-    if (!seen.has(pick.toLowerCase())) {
-      seen.add(pick.toLowerCase());
-      out.push(pick);
-    }
-  }
-  return out.slice(0, 5);
+  return live.slice(0, 5);
 }
 
-export function getDailyLeaderboard(modeId, parTime, dateKey = getTodayUTCKey()) {
-  const rivals = generateSeededRivals(modeId, dateKey, parTime);
-  const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
-  const playerEntry = localData[`${modeId}_${dateKey}`];
-
-  const all = [...rivals];
-  if (playerEntry) {
-    all.push({
-      username: getPlayerUsername(),
-      totalTime: playerEntry.totalTime,
-      bumps: playerEntry.bumps,
-      alignPct: playerEntry.alignPct,
-      isPlayer: true,
-    });
+export function getDailyLeaderboard(modeId, _parTime, dateKey = getTodayUTCKey()) {
+  const prog = getDailyProgress(modeId, dateKey);
+  if (prog.bestPoints > 0) {
+    return [
+      {
+        username: getPlayerUsername(),
+        points: prog.bestPoints,
+        totalTime: prog.totalTime ?? 0,
+        bumps: prog.bumps,
+        alignPct: prog.alignPct,
+        attemptsUsed: prog.attemptsUsed,
+        isPlayer: true,
+      },
+    ];
   }
-  all.sort((a, b) => a.totalTime - b.totalTime);
-  return all.slice(0, 10);
+  return [];
 }
 
-/**
- * Fetch live Redis leaderboard from backend (falling back to local+seeded rivals when offline).
- */
+export function getTotalLeaderboard(modeId) {
+  const mode = modeId === 'truck' ? 'truck' : 'car';
+  const totals = getPlayerTotals()[mode];
+  if (totals.totalPoints > 0) {
+    return [
+      {
+        username: getPlayerUsername(),
+        totalPoints: totals.totalPoints,
+        daysPlayed: totals.daysPlayed,
+        isPlayer: true,
+      },
+    ];
+  }
+  return [];
+}
+
 export async function fetchDailyLeaderboard(modeId, parTime, dateKey = getTodayUTCKey()) {
   const res = await apiFetch(
     `/api/daily/leaderboard?mode=${encodeURIComponent(modeId)}&date=${encodeURIComponent(dateKey)}&limit=20`
   );
   if (res.ok && res.data?.ok && Array.isArray(res.data.entries)) {
     backendState.online = true;
-    const entries = mergeWithSeededRivals(res.data.entries, modeId, dateKey, parTime);
-    if (res.data.playerEntry) {
-      cacheDailyResult(modeId, dateKey, {
-        totalTime: res.data.playerEntry.totalTime,
-        rawTime: res.data.playerEntry.rawTime,
-        penaltySec: res.data.playerEntry.penaltySec,
-        bumps: res.data.playerEntry.bumps,
-        alignPct: res.data.playerEntry.alignPct,
-        stars: res.data.playerEntry.stars,
-      });
-    }
     return {
       synced: true,
       totalPlayers: res.data.totalPlayers || res.data.entries.length,
       playerRank: res.data.playerRank,
-      entries,
+      entries: res.data.entries,
     };
   }
   return {
@@ -264,9 +274,24 @@ export async function fetchDailyLeaderboard(modeId, parTime, dateKey = getTodayU
   };
 }
 
-export function getPlayerDailyResult(modeId, dateKey = getTodayUTCKey()) {
-  const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
-  return localData[`${modeId}_${dateKey}`] || null;
+export async function fetchTotalLeaderboard(modeId) {
+  const mode = modeId === 'truck' ? 'truck' : 'car';
+  const res = await apiFetch(`/api/total/leaderboard?mode=${encodeURIComponent(mode)}&limit=20`);
+  if (res.ok && res.data?.ok && Array.isArray(res.data.entries)) {
+    backendState.online = true;
+    return {
+      synced: true,
+      totalPlayers: res.data.totalPlayers || res.data.entries.length,
+      playerRank: res.data.playerRank,
+      entries: res.data.entries,
+    };
+  }
+  return {
+    synced: false,
+    totalPlayers: 0,
+    playerRank: null,
+    entries: getTotalLeaderboard(mode),
+  };
 }
 
 export function getStreakState(todayKey = getTodayUTCKey()) {
@@ -291,9 +316,30 @@ function recordStreakCompletion(todayKey = getTodayUTCKey()) {
   return nextCount;
 }
 
-/**
- * Save a completed Daily run locally AND persist to Devvit Redis backend.
- */
+export async function consumeDailyAbortedAttempt(modeId, dateKey = getTodayUTCKey()) {
+  const mode = modeId === 'truck' ? 'truck' : 'car';
+  const prev = getDailyProgress(mode, dateKey);
+  if (prev.attemptsUsed < MAX_DAILY_ATTEMPTS) {
+    const next = {
+      ...prev,
+      attemptsUsed: Math.min(MAX_DAILY_ATTEMPTS, prev.attemptsUsed + 1),
+      attempts: [...prev.attempts, { points: 0, aborted: true }].slice(0, MAX_DAILY_ATTEMPTS),
+    };
+    cacheDailyProgress(mode, dateKey, next);
+  }
+
+  const res = await apiFetch('/api/daily/attempt', {
+    method: 'POST',
+    body: JSON.stringify({ modeId: mode, dateKey }),
+  });
+  if (res.ok && res.data?.ok && res.data.dailyProgress) {
+    backendState.online = true;
+    cacheDailyProgress(mode, dateKey, res.data.dailyProgress);
+    return res.data.dailyProgress;
+  }
+  return getDailyProgress(mode, dateKey);
+}
+
 export async function submitDailyRun({
   modeId,
   dateKey,
@@ -306,31 +352,63 @@ export async function submitDailyRun({
   parTime,
   ghostFrames,
 }) {
-  const key = `${modeId}_${dateKey}`;
-  const localData = safeParse(localStorage.getItem(DAILY_LOCAL_BOARD_KEY), {});
-  const prev = localData[key];
-  const isNewBestLocal = !prev || totalTime < prev.totalTime;
+  const mode = modeId === 'truck' ? 'truck' : 'car';
+  const key = `${mode}_${dateKey}`;
+  const prev = getDailyProgress(mode, dateKey);
+  const pointsBreakdown = calculateLevelPoints({ totalTime, parTime, alignPct, bumps });
+  const points = pointsBreakdown.total;
 
+  const prevBestPoints = prev.bestPoints || 0;
+  const prevBestTime = typeof prev.totalTime === 'number' ? prev.totalTime : Infinity;
+  const hadCompletedBefore = prevBestPoints > 0;
+  const isNewBestLocal =
+    !hadCompletedBefore ||
+    points > prevBestPoints ||
+    (points === prevBestPoints && totalTime < prevBestTime);
+
+  const nextUsed = Math.min(MAX_DAILY_ATTEMPTS, prev.attemptsUsed + 1);
+  const nextAttempts = [
+    ...prev.attempts,
+    { points, totalTime, rawTime, penaltySec, bumps, alignPct, stars },
+  ].slice(0, MAX_DAILY_ATTEMPTS);
+
+  const localProgress = isNewBestLocal
+    ? {
+        attemptsUsed: nextUsed,
+        attempts: nextAttempts,
+        bestPoints: points,
+        totalTime,
+        rawTime,
+        penaltySec,
+        bumps,
+        alignPct,
+        stars,
+      }
+    : {
+        ...prev,
+        attemptsUsed: nextUsed,
+        attempts: nextAttempts,
+      };
+  cacheDailyProgress(mode, dateKey, localProgress);
+
+  const totals = getPlayerTotals();
   if (isNewBestLocal) {
-    localData[key] = { totalTime, rawTime, penaltySec, bumps, alignPct, stars };
-    try {
-      localStorage.setItem(DAILY_LOCAL_BOARD_KEY, JSON.stringify(localData));
-    } catch {
-      // Ignore
-    }
+    totals[mode].totalPoints += Math.max(0, points - prevBestPoints);
+    if (!hadCompletedBefore) totals[mode].daysPlayed += 1;
+    cachePlayerTotals(totals);
     if (ghostFrames && ghostFrames.length > 2) {
       saveGhostRecording(key, ghostFrames);
     }
   }
 
   const localStreak = recordStreakCompletion(dateKey);
-  const localBoard = getDailyLeaderboard(modeId, parTime, dateKey);
+  const localBoard = getDailyLeaderboard(mode, parTime, dateKey);
   const localRank = localBoard.findIndex((e) => e.isPlayer) + 1 || localBoard.length + 1;
 
   const res = await apiFetch('/api/daily/submit', {
     method: 'POST',
     body: JSON.stringify({
-      modeId,
+      modeId: mode,
       dateKey,
       rawTime,
       totalTime,
@@ -348,13 +426,26 @@ export async function submitDailyRun({
     if (typeof data.streak === 'number') {
       cacheStreakState({ count: data.streak, lastDate: dateKey });
     }
-    const mergedBoard = mergeWithSeededRivals(data.board, modeId, dateKey, parTime);
-    const mergedRank = mergedBoard.findIndex((e) => e.isPlayer) + 1 || data.rank || localRank;
+    if (data.dailyProgress) {
+      cacheDailyProgress(mode, dateKey, data.dailyProgress);
+    }
+    if (data.totals) {
+      cachePlayerTotals(data.totals);
+    }
+    const board = Array.isArray(data.board) ? data.board : localBoard;
+    const computedRank = data.rank || board.findIndex((e) => e.isPlayer) + 1 || localRank;
     return {
       synced: true,
-      rank: data.totalPlayers >= 6 ? data.rank || mergedRank : mergedRank,
+      points: data.points ?? points,
+      pointsBreakdown: data.pointsBreakdown || pointsBreakdown,
+      bestPoints: data.bestPoints ?? localProgress.bestPoints,
+      attemptsUsed: data.attemptsUsed ?? localProgress.attemptsUsed,
+      attemptsRemaining: data.attemptsRemaining ?? Math.max(0, MAX_DAILY_ATTEMPTS - localProgress.attemptsUsed),
+      dailyProgress: data.dailyProgress || localProgress,
+      totals: data.totals || totals,
+      rank: computedRank,
       streak: data.streak ?? localStreak,
-      board: mergedBoard,
+      board,
       isNewBest: Boolean(data.isNewBest),
       economy: data.economy || null,
       reward: data.reward || null,
@@ -363,6 +454,13 @@ export async function submitDailyRun({
 
   return {
     synced: false,
+    points,
+    pointsBreakdown,
+    bestPoints: localProgress.bestPoints,
+    attemptsUsed: localProgress.attemptsUsed,
+    attemptsRemaining: Math.max(0, MAX_DAILY_ATTEMPTS - localProgress.attemptsUsed),
+    dailyProgress: localProgress,
+    totals,
     rank: localRank,
     streak: localStreak,
     board: localBoard,
@@ -372,9 +470,6 @@ export async function submitDailyRun({
   };
 }
 
-/**
- * Sync a completed Practice run (best time, stars, coins, ghost) to Devvit Redis backend.
- */
 export async function submitPracticeRun({
   modeId,
   levelId,
@@ -406,9 +501,6 @@ export async function submitPracticeRun({
   return { synced: false };
 }
 
-/**
- * Sync Garage skin purchase/equip to Devvit Redis backend.
- */
 export async function syncShopEquip({ category, skinId }) {
   const res = await apiFetch('/api/shop/equip', {
     method: 'POST',
@@ -422,10 +514,6 @@ export async function syncShopEquip({ category, skinId }) {
   return { synced: false, error: res.data?.error || null, economy: res.data?.economy || null };
 }
 
-/**
- * Save/load compact Ghost Replay recordings per stage/daily key.
- * Each frame: [t, x, z, heading, trailerHeading?] (quantized to 2-3 decimals for tiny storage).
- */
 export function saveGhostRecording(stageKey, frames) {
   try {
     const store = safeParse(localStorage.getItem(GHOST_KEY), {});
@@ -436,7 +524,6 @@ export function saveGhostRecording(stageKey, frames) {
     store[stageKey] = frames;
     localStorage.setItem(GHOST_KEY, JSON.stringify(store));
   } catch {
-    // Ignore storage quota errors
   }
 }
 
@@ -458,14 +545,13 @@ export async function fetchGhostRecording(stageKey) {
   return null;
 }
 
-/**
- * Build a clean plain-text scorecard (no emojis).
- */
 export function buildShareScorecard({
   modeId,
   levelName,
   isDaily,
   dateKey,
+  points,
+  attemptsUsed,
   totalTime,
   bumps,
   alignPct,
@@ -477,18 +563,19 @@ export function buildShareScorecard({
   const theme = getDailyTheme(dateKey);
   const dayNum = getDailyNumber(dateKey);
   const header = isDaily
-    ? `ParkIt Daily #${dayNum} (${modeLabel} - ${theme.name})`
+    ? `ParkIt Daily #${dayNum} - ${levelName} (${modeLabel} · ${theme.name})`
     : `ParkIt ${modeLabel} - ${levelName}`;
 
   const bumpText = bumps === 0 ? '0 bumps' : `${bumps} bump${bumps > 1 ? 's' : ''} (+${bumps * 5}s)`;
-  const bullseye = alignPct >= 92 ? ' | Bullseye' : '';
+  const perfectTag = alignPct >= 92 ? ' | Perfect' : '';
+  const ptsText = typeof points === 'number' ? `Score: ${points} pts` : '';
+  const attemptLine = isDaily && attemptsUsed ? ` | Attempt ${attemptsUsed}/${MAX_DAILY_ATTEMPTS}` : '';
   const rankLine = isDaily && rank ? `\nRank #${rank} | ${streak}d Streak` : '';
 
-  return `${header}\nTime: ${totalTime.toFixed(2)}s (${bumpText}) | ${stars}/3 Stars\nAligned: ${alignPct}%${bullseye}${rankLine}`;
+  return `${header}\n${ptsText}${attemptLine}\nTime: ${totalTime.toFixed(2)}s (${bumpText}) | ${stars}/3 Stars\nParking: ${alignPct}%${perfectTag}${rankLine}`;
 }
 
 export async function shareScorecard(text) {
-  // Attempt native Reddit comment share when running inside Devvit Web
   if (backendState.runtime === 'devvit' || window.location.hostname.includes('devvit')) {
     const res = await apiFetch('/api/daily/share', {
       method: 'POST',
@@ -505,7 +592,6 @@ export async function shareScorecard(text) {
       return { ok: true, method: 'clipboard' };
     }
   } catch {
-    // Fall back to textarea copy
   }
 
   try {

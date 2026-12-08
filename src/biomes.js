@@ -1,11 +1,6 @@
-// High-Density, GPU-Instanced Low-Poly Biome Environment Builder for ParkIt.
-// Supports 5 distinct environments: City (Downtown), Suburb, Rural (Countryside),
-// Industrial (Freight Yard), and Coastal (Harbor Pier).
-// Every building roof, gable, palm frond, sailboat, hay bale, and fence uses
-// true axis-aligned architectural geometry with verified outward winding.
-
 import * as THREE from 'three';
 import { createSeededRng } from './daily.js';
+import { canvasToDataTexture, cloneTextureRepeat } from './lowpoly.js';
 
 export const BIOME_PALETTES = {
   city: {
@@ -49,9 +44,6 @@ export function getBiomePalette(biomeId) {
   return BIOME_PALETTES[biomeId] || BIOME_PALETTES.suburb;
 }
 
-// ============================================================================
-// ARCHITECTURAL LOW-POLY GEOMETRY BUILDERS (Unit-aligned, outward CCW normals)
-// ============================================================================
 function buildTriGeometry(tris) {
   const pos = new Float32Array(tris.length * 9);
   let k = 0;
@@ -66,10 +58,6 @@ function buildTriGeometry(tris) {
   return geo;
 }
 
-/**
- * Rectangular hip roof aligned to X/Z [-0.5, +0.5] with crisp overhanging eaves,
- * base at y = 0 and ridge at y = 1. Scales cleanly by (w, roofH, d) with zero distortion!
- */
 function createHipRoofGeo(eave = 0.08, ridgeHalfX = 0.24) {
   const x0 = -(0.5 + eave);
   const x1 = 0.5 + eave;
@@ -84,25 +72,17 @@ function createHipRoofGeo(eave = 0.08, ridgeHalfX = 0.24) {
   const RR = [ridgeHalfX, 1, 0];
 
   return buildTriGeometry([
-    // Front slope (+Z, +Y)
     [FL, FR, RR],
     [FL, RR, RL],
-    // Back slope (-Z, +Y)
     [BR, BL, RL],
     [BR, RL, RR],
-    // Right hip (+X, +Y)
     [FR, BR, RR],
-    // Left hip (-X, +Y)
     [BL, FL, RL],
-    // Underside soffit (-Y)
     [FL, BL, BR],
     [FL, BR, FR],
   ]);
 }
 
-/**
- * Axis-aligned 4-sided pyramid roof (base [-0.5-eave, +0.5+eave] at y=0, apex at y=1).
- */
 function createPyramidRoofGeo(eave = 0.09) {
   const x0 = -(0.5 + eave);
   const x1 = 0.5 + eave;
@@ -124,10 +104,6 @@ function createPyramidRoofGeo(eave = 0.09) {
   ]);
 }
 
-/**
- * Solid triangular gable prism (ridge along Z from -0.5 to +0.5, base [-0.5, +0.5] at y=0, peak at y=1).
- * Used for classic red barns & timber sheds so walls meet roof eaves seamlessly!
- */
 function createGablePrismGeo(halfW = 0.5, halfL = 0.5) {
   const BL = [-halfW, 0, -halfL];
   const BR = [halfW, 0, -halfL];
@@ -137,31 +113,22 @@ function createGablePrismGeo(halfW = 0.5, halfL = 0.5) {
   const RF = [0, 1, halfL];
 
   return buildTriGeometry([
-    // Right slope (+X, +Y)
     [FR, BR, RB],
     [FR, RB, RF],
-    // Left slope (-X, +Y)
     [BL, FL, RF],
     [BL, RF, RB],
-    // Front gable wall (+Z)
     [FL, FR, RF],
-    // Back gable wall (-Z)
     [BR, BL, RB],
-    // Bottom
     [FL, BL, BR],
     [FL, BR, FR],
   ]);
 }
 
-/**
- * Overhanging thick A-frame roof shell (two sloped panels meeting at a ridge along Z).
- */
 function createGableRoofCapGeo(halfW = 0.56, halfL = 0.56, thickness = 0.1) {
   const peakY = 1.0;
   const eaveY = 0.0;
   const t = thickness;
 
-  // Outer surface points
   const oBL = [-halfW, eaveY, -halfL];
   const oBR = [halfW, eaveY, -halfL];
   const oFR = [halfW, eaveY, halfL];
@@ -169,7 +136,6 @@ function createGableRoofCapGeo(halfW = 0.56, halfL = 0.56, thickness = 0.1) {
   const oRB = [0, peakY + t, -halfL];
   const oRF = [0, peakY + t, halfL];
 
-  // Inner/underside points
   const iBL = [-halfW, eaveY - t, -halfL];
   const iBR = [halfW, eaveY - t, -halfL];
   const iFR = [halfW, eaveY - t, halfL];
@@ -178,27 +144,22 @@ function createGableRoofCapGeo(halfW = 0.56, halfL = 0.56, thickness = 0.1) {
   const iRF = [0, peakY, halfL];
 
   return buildTriGeometry([
-    // Outer right & left roof planes
     [oFR, oBR, oRB],
     [oFR, oRB, oRF],
     [oBL, oFL, oRF],
     [oBL, oRF, oRB],
-    // Inner underside planes
     [iBR, iFR, iRF],
     [iBR, iRF, iRB],
     [iFL, iBL, iRB],
     [iFL, iRB, iRF],
-    // Front fascia edge (+Z)
     [iFL, oFL, oRF],
     [iFL, oRF, iRF],
     [iRF, oRF, oFR],
     [iRF, oFR, iFR],
-    // Back fascia edge (-Z)
     [oBL, iBL, iRB],
     [oBL, iRB, oRB],
     [oRB, iRB, iBR],
     [oRB, iBR, oBR],
-    // Eave end strips
     [oFL, iFL, iBL],
     [oFL, iBL, oBL],
     [iFR, oFR, oBR],
@@ -206,9 +167,6 @@ function createGableRoofCapGeo(halfW = 0.56, halfL = 0.56, thickness = 0.1) {
   ]);
 }
 
-/**
- * Arched low-poly palm frond extending from origin (0,0,0) outward along +Z (drooping gracefully).
- */
 function createPalmFrondGeo() {
   const p0L = [-0.14, 0.04, 0.0];
   const p0R = [0.14, 0.04, 0.0];
@@ -226,20 +184,15 @@ function createPalmFrondGeo() {
   const b2R = [0.16, 0.1, 1.85];
 
   return buildTriGeometry([
-    // Top face
     [p0L, p1L, p1R], [p0L, p1R, p0R],
     [p1L, p2L, p2R], [p1L, p2R, p1R],
     [p2L, tip, p2R],
-    // Bottom face
     [b1L, b0L, b0R], [b1L, b0R, b1R],
     [b2L, b1L, b1R], [b2L, b1R, b2R],
     [tip, b2L, b2R],
   ]);
 }
 
-/**
- * Tapered boat hull (bow pointing +Z, flat deck at y=0.5, keel at y=0).
- */
 function createBoatHullGeo() {
   const bowT = [0, 0.56, 1.95];
   const bowB = [0, 0.04, 1.45];
@@ -253,24 +206,17 @@ function createBoatHullGeo() {
   const stRB = [0.4, 0.0, -1.5];
 
   return buildTriGeometry([
-    // Deck (+Y)
     [bowT, midLT, midRT],
     [midLT, stLT, stRT],
     [midLT, stRT, midRT],
-    // Bow sides
     [bowT, bowB, midLB], [bowT, midLB, midLT],
     [bowT, midRT, midRB], [bowT, midRB, bowB],
-    // Mid-to-stern sides
     [midLT, midLB, stLB], [midLT, stLB, stLT],
     [midRT, stRT, stRB], [midRT, stRB, midRB],
-    // Stern transom (-Z)
     [stRT, stLT, stLB], [stRT, stLB, stRB],
   ]);
 }
 
-/**
- * Crisp triangular sailboat sail (vertical luff at z=0, foot along -Z, double-sided thin wedge).
- */
 function createSailGeo() {
   const top = [0, 3.35, 0.05];
   const frontL = [-0.04, 0.55, 0.05];
@@ -285,9 +231,85 @@ function createSailGeo() {
   ]);
 }
 
-// ============================================================================
-// INSTANCED MESH BATCHING HELPERS
-// ============================================================================
+function createCargoShipHullSectionGeo(sections, yBot, yTop, capTop = true) {
+  const tris = [];
+  for (let i = 0; i < sections.length - 1; i++) {
+    const s0 = sections[i];
+    const s1 = sections[i + 1];
+
+    const sBL = [s0.xB, yBot, s0.zB];
+    const sBR = [s1.xB, yBot, s1.zB];
+    const sTR = [s1.xT, yTop, s1.zT];
+    const sTL = [s0.xT, yTop, s0.zT];
+    tris.push([sBL, sBR, sTR], [sBL, sTR, sTL]);
+
+    const pBL = [s0.xB, yBot, -s0.zB];
+    const pBR = [s1.xB, yBot, -s1.zB];
+    const pTR = [s1.xT, yTop, -s1.zT];
+    const pTL = [s0.xT, yTop, -s0.zT];
+    tris.push([pBL, pTR, pBR], [pBL, pTL, pTR]);
+
+    if (capTop) {
+      tris.push([pTL, sTL, sTR], [pTL, sTR, pTR]);
+    }
+  }
+
+  const st = sections[0];
+  const stPLB = [st.xB, yBot, -st.zB];
+  const stSLB = [st.xB, yBot, st.zB];
+  const stSLT = [st.xT, yTop, st.zT];
+  const stPLT = [st.xT, yTop, -st.zT];
+  tris.push([stPLB, stSLB, stSLT], [stPLB, stSLT, stPLT]);
+
+  const bw = sections[sections.length - 1];
+  const bwPLB = [bw.xB, yBot, -bw.zB];
+  const bwSLB = [bw.xB, yBot, bw.zB];
+  const bwSLT = [bw.xT, yTop, bw.zT];
+  const bwPLT = [bw.xT, yTop, -bw.zT];
+  if (bw.zB > 0.01 || bw.zT > 0.01) {
+    tris.push([bwPLB, bwPLT, bwSLT], [bwPLB, bwSLT, bwSLB]);
+  }
+
+  return buildTriGeometry(tris);
+}
+
+function createChainLinkFenceTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 128, 128);
+
+  const drawLattice = (color, width, offsetY = 0) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'square';
+    for (let k = -2; k <= 4; k++) {
+      const x0 = k * 64;
+      ctx.beginPath();
+      ctx.moveTo(x0, offsetY);
+      ctx.lineTo(x0 + 128, 128 + offsetY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x0, offsetY);
+      ctx.lineTo(x0 - 128, 128 + offsetY);
+      ctx.stroke();
+    }
+  };
+
+  drawLattice('#334155', 8.5, 1.0);
+  drawLattice('#94a3b8', 5.2, 0.0);
+  drawLattice('#e2e8f0', 1.8, -0.8);
+
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 4,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+}
+
 const _dummy = new THREE.Object3D();
 _dummy.rotation.order = 'YXZ';
 const _color = new THREE.Color();
@@ -314,6 +336,68 @@ function addInstancedBatch(group, geometry, material, items, opts = {}) {
   mesh.receiveShadow = Boolean(opts.receiveShadow);
   group.add(mesh);
   return mesh;
+}
+
+function createTiledPlaneGeo(w, d, tileU, tileV = tileU) {
+  const geo = new THREE.PlaneGeometry(w, d);
+  const uv = geo.attributes.uv;
+  const repU = Math.max(0.25, w / tileU);
+  const repV = Math.max(0.25, d / tileV);
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * repU, uv.getY(i) * repV);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function addWeatheredRoads(group, segments, { asphaltTex, asphaltBumpTex, tint = 0xffffff, fallbackColor = 0x383c44 }) {
+  if (!segments || segments.length === 0) return;
+  const mat = asphaltTex
+    ? new THREE.MeshStandardMaterial({
+        map: asphaltTex,
+        bumpMap: asphaltBumpTex || null,
+        bumpScale: 0.11,
+        color: tint,
+        roughness: 0.98,
+        metalness: 0.0,
+      })
+    : new THREE.MeshStandardMaterial({ color: fallbackColor, roughness: 0.98, metalness: 0.0 });
+
+  for (const seg of segments) {
+    const w = seg.w ?? seg.sx ?? 6;
+    const d = seg.d ?? seg.sy ?? 6;
+    const mesh = new THREE.Mesh(createTiledPlaneGeo(w, d, 11.0), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    const yOff = d > w ? 0.0015 : 0;
+    mesh.position.set(seg.x || 0, (seg.y ?? -0.155) + yOff, seg.z || 0);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+}
+
+function addTexturedConcretePlanes(group, segments, { concreteTex, concreteBumpTex, tint = 0xd8dee6, tileScale = 6.0 }) {
+  if (!segments || segments.length === 0) return;
+  const mat = concreteTex
+    ? new THREE.MeshStandardMaterial({
+        map: concreteTex,
+        bumpMap: concreteBumpTex || null,
+        bumpScale: 0.06,
+        color: tint,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
+    : new THREE.MeshStandardMaterial({ color: tint, roughness: 0.96, metalness: 0.0 });
+
+  for (const seg of segments) {
+    const w = seg.w ?? seg.sx ?? 2;
+    const d = seg.d ?? seg.sy ?? 2;
+    const mesh = new THREE.Mesh(createTiledPlaneGeo(w, d, tileScale), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    const yOff = d > w ? 0.001 : 0;
+    mesh.position.set(seg.x || 0, (seg.y ?? -0.162) + yOff, seg.z || 0);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
 }
 
 function addHorizonHillRing(group, {
@@ -557,28 +641,22 @@ export function createBuildingWindowTexture(isNight, isGolden) {
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    colorSpace: THREE.SRGBColorSpace,
+  });
 }
 
-/**
- * Bright architectural facade window texture shared across both interior Free Roam
- * blocks and surrounding metropolis blocks so every building belongs to the same city.
- */
 export function createUrbanFacadeTexture(isNight, isGolden) {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
 
-  // Bright neutral masonry/concrete base so tinting with brick, limestone, cream, or glass stays crisp
   ctx.fillStyle = isNight ? '#7c8799' : '#d8dee6';
   ctx.fillRect(0, 0, 128, 256);
 
-  // Subtle horizontal floor cornice bands
   ctx.fillStyle = isNight ? '#647082' : '#c4cdd8';
   const rows = 8;
   const cols = 4;
@@ -601,7 +679,6 @@ export function createUrbanFacadeTexture(isNight, isGolden) {
     for (let c = 0; c < cols; c++) {
       const wx = padX + c * (cellW + padX);
       const wy = padY + r * (cellH + padY);
-      // Dark window recess frame
       ctx.fillStyle = '#334155';
       ctx.fillRect(wx - 1.5, wy - 1.5, cellW + 3, cellH + 3);
 
@@ -613,7 +690,6 @@ export function createUrbanFacadeTexture(isNight, isGolden) {
       }
       ctx.fillRect(wx, wy, cellW, cellH);
 
-      // Subtle sky reflection highlight on upper half of daytime glass
       if (!isNight && !lit) {
         ctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
         ctx.fillRect(wx, wy, cellW, cellH * 0.42);
@@ -621,17 +697,14 @@ export function createUrbanFacadeTexture(isNight, isGolden) {
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 4,
+    colorSpace: THREE.SRGBColorSpace,
+  });
 }
 
-/**
- * Crisp concrete sidewalk paving texture with subtle expansion joints & aggregate speckle.
- */
 export function createSidewalkTexture() {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -639,46 +712,62 @@ export function createSidewalkTexture() {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#cdd3da';
-  ctx.fillRect(0, 0, size, size);
-
   let s = 9187;
   const rand = () => {
     s = (s * 16807) % 2147483647;
     return (s - 1) / 2147483646;
   };
-  for (let i = 0; i < 420; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(51,65,85,0.05)';
-    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const n = (rand() + rand() - 1.0) * 14;
+    const pore = rand() < 0.05 ? -(10 + rand() * 14) : 0;
+    const base = 205 + n + pore;
+    const p = i * 4;
+    data[p] = Math.max(145, Math.min(238, Math.round(base)));
+    data[p + 1] = Math.max(148, Math.min(240, Math.round(base + 3)));
+    data[p + 2] = Math.max(152, Math.min(244, Math.round(base + 6)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  for (let i = 0; i < 20; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 18 + rand() * 38;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    const isDark = rand() > 0.45;
+    g.addColorStop(0, isDark ? 'rgba(95,104,116,0.09)' : 'rgba(248,250,252,0.08)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Subtle paving slab expansion joints
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.22)';
-  ctx.lineWidth = 2;
   const step = size / 4;
-  for (let i = 0; i <= 4; i++) {
+  for (let i = 0; i < 4; i++) {
     const p = i * step;
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(size, p);
-    ctx.stroke();
+    ctx.fillStyle = 'rgba(85, 95, 108, 0.14)';
+    ctx.fillRect(p - 2, 0, 4, size);
+    ctx.fillRect(0, p - 2, size, 4);
+    ctx.fillStyle = 'rgba(68, 78, 92, 0.36)';
+    ctx.fillRect(p, 0, 1.8, size);
+    ctx.fillRect(0, p, size, 1.8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.fillRect(p + 1.8, 0, 1.2, size);
+    ctx.fillRect(0, p + 1.8, size, 1.2);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 4,
+    colorSpace: THREE.SRGBColorSpace,
+  });
 }
 
-/**
- * Striped orange/white municipal road-closed barricade texture.
- */
 function createBarricadeStripeTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -696,17 +785,10 @@ function createBarricadeStripeTexture() {
     ctx.closePath();
     ctx.fill();
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(canvas, { colorSpace: THREE.SRGBColorSpace });
 }
 
-// ============================================================================
-// BIOME 1: DENSE CITY / DOWNTOWN
-// Real urban blocks on raised concrete sidewalks, curb-to-curb intersection
-// crosswalks, driveway apron to the lot, and zero buildings inside roads!
-// ============================================================================
-function buildCityScenery(group, { width, height, rng, isNight, isGolden, entrance }) {
+function buildCityScenery(group, { width, height, rng, isNight, isGolden, entrance, asphaltTex, asphaltBumpTex, concreteBumpTex }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
   const ent = entrance || { side: 'south', x: 0, z: halfH, gateW: 6.0 };
@@ -714,10 +796,17 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
 
   const roadW = 8.0;
   const sideRoadW = 6.8;
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x2b323e, roughness: 0.88 });
   const swTex = createSidewalkTexture();
   swTex.repeat.set(4, 4);
-  const blockSwMat = new THREE.MeshStandardMaterial({ map: swTex, color: 0xd8dfe8, roughness: 0.86 });
+  const swBump = concreteBumpTex ? cloneTextureRepeat(concreteBumpTex, 4, 4) : null;
+  const blockSwMat = new THREE.MeshStandardMaterial({
+    map: swTex,
+    bumpMap: swBump,
+    bumpScale: 0.055,
+    color: 0xdce3ec,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
 
   const outerX = halfW + 2.3 + roadW * 0.5;
   const outerZ = halfH + 2.3 + roadW * 0.5;
@@ -726,7 +815,6 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
   const cityRoadXs = [-outerX, outerX, -(outerX + step), outerX + step, -(outerX + step * 2), outerX + step * 2, -(outerX + step * 3), outerX + step * 3];
   const cityRoadZs = [-outerZ, outerZ, -(outerZ + step), outerZ + step, -(outerZ + step * 2), outerZ + step * 2, -(outerZ + step * 3), outerZ + step * 3];
 
-  // Endless downtown avenue grid
   const roadLines = [
     { x: 0, z: -outerZ, w: 380, d: roadW },
     { x: 0, z:  outerZ, w: 380, d: roadW },
@@ -742,44 +830,52 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
       { x:  (outerX + off), z: 0, w: sideRoadW, d: 380 }
     );
   }
-  // Clean paved lot driveway apron connecting the actual lot entrance to the adjacent downtown avenue
   if (ent.side === 'west') {
     roadLines.push({ x: -(halfW + 1.4), z: ent.z, w: 3.4, d: ent.gateW + 0.4 });
   } else {
     roadLines.push({ x: ent.x, z: halfH + 1.4, w: ent.gateW + 0.4, d: 3.4 });
   }
 
-  addInstancedBatch(
+  addWeatheredRoads(
     group,
-    new THREE.PlaneGeometry(1, 1),
-    roadMat,
-    roadLines.map((rs) => ({ x: rs.x, y: -0.15, z: rs.z, rx: -Math.PI / 2, sx: rs.w, sy: rs.d, sz: 1 })),
-    { receiveShadow: true }
+    roadLines.map((rs) => ({ x: rs.x, y: -0.15, z: rs.z, w: rs.w, d: rs.d })),
+    { asphaltTex, asphaltBumpTex, tint: 0xffffff, fallbackColor: 0x333840 }
   );
 
-  // Yellow dashed avenue centerlines — cleanly broken before every intersection & crosswalk!
   const nearRoadGap = roadW * 0.5 + 3.4;
+  const outerRoadGap = sideRoadW * 0.5 + 2.4;
   const dashes = [];
-  for (let x = -135; x <= 135; x += 4.6) {
-    if (cityRoadXs.some((rx) => Math.abs(x - rx) < nearRoadGap)) continue;
-    dashes.push({ x, y: -0.14, z: -outerZ, rx: -Math.PI / 2, sx: 2.1, sy: 0.16, sz: 1 });
-    dashes.push({ x, y: -0.14, z:  outerZ, rx: -Math.PI / 2, sx: 2.1, sy: 0.16, sz: 1 });
+  for (let x = -180; x <= 180; x += 4.6) {
+    if (!cityRoadXs.some((rx) => Math.abs(x - rx) < nearRoadGap)) {
+      dashes.push({ x, y: -0.14, z: -outerZ, rx: -Math.PI / 2, sx: 2.1, sy: 0.16, sz: 1 });
+      if (!(ent.side === 'south' && Math.abs(x - ent.x) < entHalf + 2.2)) {
+        dashes.push({ x, y: -0.14, z: outerZ, rx: -Math.PI / 2, sx: 2.1, sy: 0.16, sz: 1 });
+      }
+    }
+    if (!cityRoadXs.some((rx) => Math.abs(x - rx) < outerRoadGap)) {
+      dashes.push({ x, y: -0.14, z: -(outerZ + step), rx: -Math.PI / 2, sx: 2.1, sy: 0.15, sz: 1 });
+      dashes.push({ x, y: -0.14, z:  (outerZ + step), rx: -Math.PI / 2, sx: 2.1, sy: 0.15, sz: 1 });
+    }
   }
-  for (let z = -135; z <= 135; z += 4.6) {
-    if (cityRoadZs.some((rz) => Math.abs(z - rz) < nearRoadGap)) continue;
-    dashes.push({ x: -outerX, y: -0.14, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.1, sz: 1 });
-    dashes.push({ x:  outerX, y: -0.14, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.1, sz: 1 });
+  for (let z = -180; z <= 180; z += 4.6) {
+    if (!cityRoadZs.some((rz) => Math.abs(z - rz) < nearRoadGap)) {
+      if (!(ent.side === 'west' && Math.abs(z - ent.z) < entHalf + 2.2)) {
+        dashes.push({ x: -outerX, y: -0.14, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.1, sz: 1 });
+      }
+      dashes.push({ x: outerX, y: -0.14, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.1, sz: 1 });
+    }
+    if (!cityRoadZs.some((rz) => Math.abs(z - rz) < outerRoadGap)) {
+      dashes.push({ x: -(outerX + step), y: -0.14, z, rx: -Math.PI / 2, sx: 0.15, sy: 2.1, sz: 1 });
+      dashes.push({ x:  (outerX + step), y: -0.14, z, rx: -Math.PI / 2, sx: 0.15, sy: 2.1, sz: 1 });
+    }
   }
   addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xfacc15 }), dashes);
 
-  // Curb-to-curb pedestrian crosswalks ONLY at the 4 real corner intersections (±outerX, ±outerZ)
-  // connecting sidewalk directly to sidewalk across the full road width!
   const xwalks = [];
-  const cwSpan = roadW - 0.8; // spans cleanly from curb to curb
+  const cwSpan = roadW - 0.8;
   const cwOffset = roadW * 0.5 + 1.5;
   for (const ix of [-outerX, outerX]) {
     for (const iz of [-outerZ, outerZ]) {
-      // North & South legs of the intersection (stripes parallel to Z, spanning across X)
       for (const sgnZ of [-1, 1]) {
         const cz = iz + sgnZ * cwOffset;
         for (let i = 0; i < 6; i++) {
@@ -787,7 +883,6 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
           xwalks.push({ x: ix + ox, y: -0.138, z: cz, rx: -Math.PI / 2, sx: 0.42, sy: 2.1, sz: 1 });
         }
       }
-      // West & East legs of the intersection (stripes parallel to X, spanning across Z)
       for (const sgnX of [-1, 1]) {
         const cx = ix + sgnX * cwOffset;
         for (let i = 0; i < 6; i++) {
@@ -799,11 +894,12 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
   }
   addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xf1f5f9 }), xwalks);
 
-  // Build raised concrete sidewalk blocks framing every outer city block cleanly between avenues!
+  const ring1W = step - (roadW + sideRoadW) * 0.5;
+  const ring1Off = roadW * 0.5 + ring1W * 0.5;
   const xBlocks = [
     { x: 0, w: outerX * 2 - roadW },
-    { x: -(outerX + step * 0.5), w: step - (roadW + sideRoadW) * 0.5 },
-    { x:  (outerX + step * 0.5), w: step - (roadW + sideRoadW) * 0.5 },
+    { x: -(outerX + ring1Off), w: ring1W },
+    { x:  (outerX + ring1Off), w: ring1W },
     { x: -(outerX + step * 1.5), w: step - sideRoadW },
     { x:  (outerX + step * 1.5), w: step - sideRoadW },
     { x: -(outerX + step * 2.5), w: step - sideRoadW },
@@ -811,8 +907,8 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
   ];
   const zBlocks = [
     { z: 0, d: outerZ * 2 - roadW },
-    { z: -(outerZ + step * 0.5), d: step - (roadW + sideRoadW) * 0.5 },
-    { z:  (outerZ + step * 0.5), d: step - (roadW + sideRoadW) * 0.5 },
+    { z: -(outerZ + ring1Off), d: ring1W },
+    { z:  (outerZ + ring1Off), d: ring1W },
     { z: -(outerZ + step * 1.5), d: step - sideRoadW },
     { z:  (outerZ + step * 1.5), d: step - sideRoadW },
     { z: -(outerZ + step * 2.5), d: step - sideRoadW },
@@ -859,7 +955,6 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
     const xb = xBlocks[bi];
     for (let bj = 0; bj < zBlocks.length; bj++) {
       const zb = zBlocks[bj];
-      // Skip the central parking lot footprint itself
       if (bi === 0 && bj === 0) continue;
 
       blockSlabs.push({ x: xb.x, y: -0.08, z: zb.z, sx: xb.w, sy: 0.2, sz: zb.d });
@@ -870,7 +965,6 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
       const usableW = Math.max(6, xb.w - pad * 2);
       const usableD = Math.max(6, zb.d - pad * 2);
 
-      // Occasional outer pocket city park
       if (!isRing1 && rng() < 0.12) {
         for (let t = 0; t < 5; t++) {
           farTreeSpots.push({
@@ -953,7 +1047,6 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
   addInstancedBatch(group, new THREE.CylinderGeometry(0.06, 0.14, 4.0, 5), roofMat, spires);
   addInstancedOakTrees(group, farTreeSpots, rng, false);
 
-  // Sidewalk planters, trees & hydrants neatly along the lot sidewalk (leaving the driveway entrance clear!)
   const planters = [];
   const treeSpots = [];
   const hydrants = [];
@@ -995,17 +1088,24 @@ function buildCityScenery(group, { width, height, rng, isNight, isGolden, entran
   addInstancedOakTrees(group, treeSpots, rng);
 }
 
-// ============================================================================
-// BIOME 2: DENSE SUBURB (Street-Facing Homes + Driveways + Sidewalks + Yards)
-// ============================================================================
-function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
+function buildSuburbScenery(group, { width, height, rng, isNight, entrance, asphaltTex, asphaltBumpTex, concreteTex, concreteBumpTex, pouredConcreteTex, pouredConcreteBumpTex }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
   const ent = entrance || { side: 'south', x: 0, z: halfH, gateW: 6.0 };
   const entHalf = ent.gateW * 0.5;
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x3b424f, roughness: 0.9 });
-  const swMat = new THREE.MeshStandardMaterial({ color: 0xd0d7df, roughness: 0.88 });
+  const dTexSrc = pouredConcreteTex || concreteTex;
+  const dBumpSrc = pouredConcreteBumpTex || concreteBumpTex;
+  const driveConcTex = dTexSrc ? cloneTextureRepeat(dTexSrc, 0.55, 0.75) : null;
+  const driveConcBump = dBumpSrc ? cloneTextureRepeat(dBumpSrc, 0.55, 0.75) : null;
+  const swMat = new THREE.MeshStandardMaterial({
+    map: driveConcTex,
+    bumpMap: driveConcBump,
+    bumpScale: 0.06,
+    color: 0xd8dfe8,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
   const roadW = 6.2;
   const rX = halfW + 18.0;
   const rZ = halfH + 18.0;
@@ -1016,7 +1116,6 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
   const subRoads = [];
   for (const rz of subRoadZs) subRoads.push({ x: 0, y: -0.155, z: rz, rx: -Math.PI / 2, sx: 360, sy: roadW, sz: 1 });
   for (const rx of subRoadXs) subRoads.push({ x: rx, y: -0.155, z: 0, rx: -Math.PI / 2, sx: roadW, sy: 360, sz: 1 });
-  // Paved neighborhood access driveway connecting the actual lot entrance to the adjacent suburban street!
   if (ent.side === 'west') {
     const lotDriveLen = rX - (halfW + 1.8);
     subRoads.push({
@@ -1040,36 +1139,43 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
       sz: 1,
     });
   }
-  addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), roadMat, subRoads, { receiveShadow: true });
+  addWeatheredRoads(group, subRoads, { asphaltTex, asphaltBumpTex, tint: 0xffffff, fallbackColor: 0x3b424f });
 
-  // Flanking neighborhood sidewalks along the inner suburban roads (sits below road asphalt so intersections & driveways cut through cleanly!)
   const subWalks = [];
   const swOff = roadW * 0.5 + 0.85;
   for (const rz of [-rZ, rZ]) {
     subWalks.push(
-      { x: 0, y: -0.162, z: rz - swOff, rx: -Math.PI / 2, sx: 260, sy: 1.5, sz: 1 },
-      { x: 0, y: -0.162, z: rz + swOff, rx: -Math.PI / 2, sx: 260, sy: 1.5, sz: 1 }
+      { x: 0, y: -0.162, z: rz - swOff, rx: -Math.PI / 2, sx: 360, sy: 1.5, sz: 1 },
+      { x: 0, y: -0.162, z: rz + swOff, rx: -Math.PI / 2, sx: 360, sy: 1.5, sz: 1 }
     );
   }
   for (const rx of [-rX, rX]) {
     subWalks.push(
-      { x: rx - swOff, y: -0.162, z: 0, rx: -Math.PI / 2, sx: 1.5, sy: 260, sz: 1 },
-      { x: rx + swOff, y: -0.162, z: 0, rx: -Math.PI / 2, sx: 1.5, sy: 260, sz: 1 }
+      { x: rx - swOff, y: -0.162, z: 0, rx: -Math.PI / 2, sx: 1.5, sy: 360, sz: 1 },
+      { x: rx + swOff, y: -0.162, z: 0, rx: -Math.PI / 2, sx: 1.5, sy: 360, sz: 1 }
     );
   }
-  addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), swMat, subWalks);
+  addTexturedConcretePlanes(group, subWalks, { concreteTex, concreteBumpTex, tint: 0xd8dfe8, tileScale: 6.0 });
 
-  // Subtle broken yellow centerlines on suburban streets (never crossing intersections!)
   const subDashes = [];
-  for (let x = -130; x <= 130; x += 5.0) {
-    if (subRoadXs.some((rx) => Math.abs(x - rx) < roadW * 0.5 + 2.5)) continue;
+  const subDashGap = roadW * 0.5 + 2.4;
+  for (let x = -175; x <= 175; x += 5.0) {
+    if (subRoadXs.some((rx) => Math.abs(x - rx) < subDashGap)) continue;
     subDashes.push({ x, y: -0.145, z: -rZ, rx: -Math.PI / 2, sx: 2.0, sy: 0.14, sz: 1 });
-    subDashes.push({ x, y: -0.145, z:  rZ, rx: -Math.PI / 2, sx: 2.0, sy: 0.14, sz: 1 });
+    if (!(ent.side === 'south' && Math.abs(x - ent.x) < entHalf + 2.2)) {
+      subDashes.push({ x, y: -0.145, z: rZ, rx: -Math.PI / 2, sx: 2.0, sy: 0.14, sz: 1 });
+    }
+    subDashes.push({ x, y: -0.145, z: -(rZ + subStep), rx: -Math.PI / 2, sx: 2.0, sy: 0.14, sz: 1 });
+    subDashes.push({ x, y: -0.145, z:  (rZ + subStep), rx: -Math.PI / 2, sx: 2.0, sy: 0.14, sz: 1 });
   }
-  for (let z = -130; z <= 130; z += 5.0) {
-    if (subRoadZs.some((rz) => Math.abs(z - rz) < roadW * 0.5 + 2.5)) continue;
-    subDashes.push({ x: -rX, y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
-    subDashes.push({ x:  rX, y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
+  for (let z = -175; z <= 175; z += 5.0) {
+    if (subRoadZs.some((rz) => Math.abs(z - rz) < subDashGap)) continue;
+    if (!(ent.side === 'west' && Math.abs(z - ent.z) < entHalf + 2.2)) {
+      subDashes.push({ x: -rX, y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
+    }
+    subDashes.push({ x: rX, y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
+    subDashes.push({ x: -(rX + subStep), y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
+    subDashes.push({ x:  (rX + subStep), y: -0.145, z, rx: -Math.PI / 2, sx: 0.14, sy: 2.0, sz: 1 });
   }
   addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xfacc15 }), subDashes);
 
@@ -1081,27 +1187,28 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
   const chimneys = [];
   const windows = [];
   const doors = [];
+  const garageDoors = [];
   const steps = [];
   const driveways = [];
+  const drivewayRects = [];
   const houseFootprints = [];
 
   const isClearOfSubRoads = (x, z, margin = 6.2) => {
     if (subRoadXs.some((rx) => Math.abs(x - rx) < margin)) return false;
     if (subRoadZs.some((rz) => Math.abs(z - rz) < margin)) return false;
-    // Also keep clear of the lot access driveway
     if (ent.side === 'west') {
-      if (x < -halfW && x > -(rX + 2) && Math.abs(z - ent.z) < entHalf + 3.5) return false;
+      if (x < -halfW && x > -(rX + 2) && Math.abs(z - ent.z) < entHalf + 5.2) return false;
     } else {
-      if (z > halfH && z < rZ + 2 && Math.abs(x - ent.x) < entHalf + 3.5) return false;
+      if (z > halfH && z < rZ + 2 && Math.abs(x - ent.x) < entHalf + 5.2) return false;
     }
     return true;
   };
 
-  const pushHouse = (x, z, rotY, driveLen = 0) => {
-    if (!isClearOfSubRoads(x, z, 5.8)) return;
+  const pushHouse = (x, z, rotY, distToRoadCenter = 0) => {
+    if (!isClearOfSubRoads(x, z, 6.2)) return;
     const baseY = -0.18;
-    const w = 6.2 + rng() * 1.4;
-    const d = 5.0 + rng() * 1.1;
+    const w = 6.4 + rng() * 1.3;
+    const d = 5.0 + rng() * 1.0;
     const h = 3.0 + rng() * 0.7;
     const roofH = 2.0 + rng() * 0.5;
     const wCol = wallPalette[Math.floor(rng() * wallPalette.length)];
@@ -1114,22 +1221,38 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
     bodies.push({ x, y: baseY + h * 0.5, z, ry: rotY, sx: w, sy: h, sz: d, color: wCol });
     roofs.push({ x, y: baseY + h - 0.02, z, ry: rotY, sx: w, sy: roofH, sz: d, color: rCol });
 
-    // Concrete house driveway connecting the front/side yard cleanly to the neighborhood street
-    if (driveLen > 0.5) {
-      const sideOff = w * 0.28;
-      const fwdOff = d * 0.5 + driveLen * 0.5;
+    const frontZ = d * 0.5 + 0.05;
+    const garageOffX = w * 0.23;
+    const garageW = Math.min(2.6, w * 0.38);
+
+    garageDoors.push({
+      x: x + garageOffX * cosR + frontZ * sinR,
+      y: baseY + 1.05,
+      z: z - garageOffX * sinR + frontZ * cosR,
+      ry: rotY,
+      sx: garageW,
+      sy: 2.05,
+      sz: 0.12,
+    });
+
+    const exactDriveLen = distToRoadCenter > 0 ? distToRoadCenter - roadW * 0.5 - d * 0.5 : 0;
+    if (exactDriveLen > 0.6) {
+      const fwdOff = d * 0.5 + exactDriveLen * 0.5;
+      const dx = x + garageOffX * cosR + fwdOff * sinR;
+      const dz = z - garageOffX * sinR + fwdOff * cosR;
       driveways.push({
-        x: x + sideOff * cosR + fwdOff * sinR,
-        y: -0.152,
-        z: z - sideOff * sinR + fwdOff * cosR,
+        x: dx,
+        y: -0.158,
+        z: dz,
         ry: rotY,
-        sx: 2.3,
-        sy: 0.04,
-        sz: driveLen,
+        sx: garageW + 0.15,
+        sy: 0.004,
+        sz: exactDriveLen,
       });
+      drivewayRects.push({ x: dx, z: dz, r: Math.max(garageW, exactDriveLen) * 0.55 + 1.0 });
     }
 
-    const cx = w * 0.24;
+    const cx = -w * 0.26;
     const cz = -d * 0.2;
     chimneys.push({
       x: x + cx * cosR + cz * sinR,
@@ -1142,37 +1265,36 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
       color: 0x7c2d12,
     });
 
-    const frontZ = d * 0.5 + 0.05;
+    const doorOffX = -w * 0.14;
     doors.push({
-      x: x + frontZ * sinR,
+      x: x + doorOffX * cosR + frontZ * sinR,
       y: baseY + 0.96,
-      z: z + frontZ * cosR,
+      z: z - doorOffX * sinR + frontZ * cosR,
       ry: rotY,
-      sx: 0.96,
+      sx: 0.92,
       sy: 1.88,
       sz: 0.12,
     });
     steps.push({
-      x: x + (d * 0.5 + 0.42) * sinR,
+      x: x + doorOffX * cosR + (d * 0.5 + 0.42) * sinR,
       y: baseY + 0.16,
-      z: z + (d * 0.5 + 0.42) * cosR,
+      z: z - doorOffX * sinR + (d * 0.5 + 0.42) * cosR,
       ry: rotY,
-      sx: 1.5,
+      sx: 1.45,
       sy: 0.32,
       sz: 0.8,
     });
 
-    for (const wx of [-w * 0.29, w * 0.29]) {
-      windows.push({
-        x: x + wx * cosR + frontZ * sinR,
-        y: baseY + h * 0.58,
-        z: z - wx * sinR + frontZ * cosR,
-        ry: rotY,
-        sx: 1.12,
-        sy: 1.0,
-        sz: 0.12,
-      });
-    }
+    const winOffX = -w * 0.35;
+    windows.push({
+      x: x + winOffX * cosR + frontZ * sinR,
+      y: baseY + h * 0.58,
+      z: z - winOffX * sinR + frontZ * cosR,
+      ry: rotY,
+      sx: 1.08,
+      sy: 1.0,
+      sz: 0.12,
+    });
     for (const side of [-1, 1]) {
       const sxOff = side * (w * 0.5 + 0.05);
       windows.push({
@@ -1187,39 +1309,34 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
     }
   };
 
-  // Every near house faces the ACTUAL suburban street it fronts onto, with a driveway straight to the road!
-  // Row facing South onto North Street (-rZ)
+  const outerSetback = 9.6;
+  const innerSetback = 9.2;
   for (let x = -halfW - 4; x <= halfW + 4; x += 10.6) {
-    pushHouse(x, -(rZ + 8.6), 0, 4.4);
+    pushHouse(x, -(rZ + outerSetback), 0, outerSetback);
   }
-  // Row facing North onto North Street (-rZ) between the lot fence and North Street
   for (let x = -halfW + 3; x <= halfW - 3; x += 10.6) {
-    pushHouse(x, -(halfH + 9.4), Math.PI, 4.2);
+    pushHouse(x, -(rZ - innerSetback), Math.PI, innerSetback);
   }
-  // Rows fronting West Street (-rX) and East Street (+rX), facing the street!
   for (let z = -halfH + 2; z <= halfH - 2; z += 10.4) {
-    pushHouse(-(halfW + 9.4), z, -Math.PI / 2, 4.2); // faces West toward -rX
-    pushHouse( (halfW + 9.4), z,  Math.PI / 2, 4.2); // faces East toward +rX
-    pushHouse(-(rX + 8.6),    z,  Math.PI / 2, 4.4); // across West St, faces East toward -rX
-    pushHouse( (rX + 8.6),    z, -Math.PI / 2, 4.4); // across East St, faces West toward +rX
+    pushHouse(-(rX - innerSetback), z, -Math.PI / 2, innerSetback);
+    pushHouse( (rX - innerSetback), z,  Math.PI / 2, innerSetback);
+    pushHouse(-(rX + outerSetback), z,  Math.PI / 2, outerSetback);
+    pushHouse( (rX + outerSetback), z, -Math.PI / 2, outerSetback);
   }
-  // Row across South Street (+rZ), facing North toward +rZ
   for (let x = -halfW - 4; x <= halfW + 4; x += 11.2) {
-    pushHouse(x, rZ + 8.6, Math.PI, 4.4);
+    pushHouse(x, rZ + outerSetback, Math.PI, outerSetback);
   }
 
-  // Deep outer suburban neighborhood grid stretching to ±145m (strictly clear of all roads!)
   const farSubBodies = [];
   const farSubRoofs = [];
   const farSubTrees = [];
   const farSubPines = [];
   for (let gx = -142; gx <= 142; gx += 13.4) {
     for (let gz = -142; gz <= 142; gz += 13.4) {
-      if (Math.abs(gx) < rX + 13 && Math.abs(gz) < rZ + 13) continue;
-      if (subRoadXs.some((rx) => Math.abs(gx - rx) < 7.2)) continue;
-      if (subRoadZs.some((rz) => Math.abs(gz - rz) < 7.2)) continue;
+      if (Math.abs(gx) < rX + 14.5 && Math.abs(gz) < rZ + 14.5) continue;
       const px = gx + (rng() - 0.5) * 1.8;
       const pz = gz + (rng() - 0.5) * 1.8;
+      if (!isClearOfSubRoads(px, pz, 8.2)) continue;
       if (rng() < 0.34) {
         const sc = 0.95 + rng() * 0.55;
         if (rng() < 0.65) farSubTrees.push({ x: px, z: pz, scale: sc });
@@ -1238,7 +1355,7 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
       if (rng() < 0.5) {
         const tx = px + (rng() > 0.5 ? 5.0 : -5.0);
         const tz = pz + (rng() - 0.5) * 3.5;
-        if (isClearOfSubRoads(tx, tz, 5.2)) {
+        if (isClearOfSubRoads(tx, tz, 5.4)) {
           farSubTrees.push({ x: tx, z: tz, scale: 0.85 + rng() * 0.45 });
         }
       }
@@ -1303,7 +1420,13 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
   addInstancedBatch(
     group,
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65, flatShading: true }),
+    garageDoors
+  );
+  addInstancedBatch(
+    group,
+    new THREE.BoxGeometry(1, 1, 1),
+    swMat,
     steps
   );
   addInstancedBatch(
@@ -1318,7 +1441,6 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
     windows
   );
 
-  // Clean white picket fence framing the North, West, East, and South sides (with wide open South driveway!)
   const fencePosts = [];
   const fenceRails = [];
   const addFence = (x1, z1, x2, z2) => {
@@ -1354,7 +1476,6 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), fenceMat, fencePosts);
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), fenceMat, fenceRails);
 
-  // Neighborhood oak trees (checked against roads, driveways & houses!)
   const treeSpots = [];
   for (let i = 0; i < 64; i++) {
     const a = (i / 64) * Math.PI * 2 + (rng() - 0.5) * 0.08;
@@ -1365,11 +1486,11 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
     const pz = Math.sin(a) * rz;
     if (!isClearOfSubRoads(px, pz, 5.6)) continue;
     if (houseFootprints.some((hf) => Math.hypot(px - hf.x, pz - hf.z) < hf.r)) continue;
+    if (drivewayRects.some((dr) => Math.hypot(px - dr.x, pz - dr.z) < dr.r)) continue;
     treeSpots.push({ x: px, z: pz, scale: 0.85 + rng() * 0.42 });
   }
   addInstancedOakTrees(group, treeSpots, rng);
 
-  // Ornamental shrubs flanking the fence (leaving the lot driveway completely open!)
   const bushSpots = [];
   for (let x = -halfW - 3; x <= halfW + 3; x += 3.4) {
     if (!(ent.side === 'south' && Math.abs(x - ent.x) < entHalf + 1.8)) {
@@ -1386,17 +1507,32 @@ function buildSuburbScenery(group, { width, height, rng, isNight, entrance }) {
   addInstancedBushes(group, bushSpots, rng);
 }
 
-// ============================================================================
-// BIOME 3: DENSE RURAL / COUNTRYSIDE (True Gable Barn, Silos, Forest, Bales)
-// ============================================================================
-function buildRuralScenery(group, { width, height, rng, entrance }) {
+function buildRuralScenery(group, { width, height, rng, entrance, grassTex, grassBumpTex, dirtTex, dirtBumpTex }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
   const ent = entrance || { side: 'south', x: 0, z: halfH, gateW: 6.0 };
   const entHalf = ent.gateW * 0.5;
 
-  const hillMat1 = new THREE.MeshStandardMaterial({ color: 0x739f4e, roughness: 0.94, flatShading: true });
-  const hillMat2 = new THREE.MeshStandardMaterial({ color: 0x628c43, roughness: 0.94, flatShading: true });
+  const hillGrassTex = grassTex ? cloneTextureRepeat(grassTex, 4.5, 4.5) : null;
+  const hillGrassBump = grassBumpTex ? cloneTextureRepeat(grassBumpTex, 4.5, 4.5) : null;
+  const hillMat1 = new THREE.MeshStandardMaterial({
+    map: hillGrassTex,
+    bumpMap: hillGrassBump,
+    bumpScale: 0.055,
+    color: 0x739f4e,
+    roughness: 0.96,
+    metalness: 0.0,
+    flatShading: true,
+  });
+  const hillMat2 = new THREE.MeshStandardMaterial({
+    map: hillGrassTex,
+    bumpMap: hillGrassBump,
+    bumpScale: 0.055,
+    color: 0x628c43,
+    roughness: 0.96,
+    metalness: 0.0,
+    flatShading: true,
+  });
   const hills = [
     { x: -halfW - 26, z: -halfH - 22, r: 19, sy: 0.36 },
     { x: -6, z: -halfH - 30, r: 24, sy: 0.34 },
@@ -1414,7 +1550,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     group.add(mesh);
   });
 
-  // Hero Red Barn with proper pitched gable end walls & overhanging A-frame roof + Twin Silos
   const barnX = -halfW * 0.45;
   const barnZ = -(halfH + 11.8);
   const barnGroup = new THREE.Group();
@@ -1436,21 +1571,18 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   barnBody.receiveShadow = true;
   barnGroup.add(barnBody);
 
-  // Matching red triangular gable walls sitting seamlessly on top of barnBody
   const barnGable = new THREE.Mesh(createGablePrismGeo(0.5, 0.5), redBarnMat);
   barnGable.scale.set(barnW, gableH, barnL);
   barnGable.position.y = barnH;
   barnGable.castShadow = true;
   barnGroup.add(barnGable);
 
-  // Overhanging dark pitched roof shell
   const barnRoof = new THREE.Mesh(createGableRoofCapGeo(0.56, 0.54, 0.09), barnRoofMat);
   barnRoof.scale.set(barnW, gableH, barnL);
   barnRoof.position.y = barnH - 0.12;
   barnRoof.castShadow = true;
   barnGroup.add(barnRoof);
 
-  // White barn door frame + X-brace crossbars + hayloft window on front (+Z) gable
   const frontZ = barnL * 0.5 + 0.05;
   const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.1, 0.12), whiteTrimMat);
   doorFrame.position.set(0, 1.55, frontZ);
@@ -1478,7 +1610,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   }
   group.add(barnGroup);
 
-  // Secondary rustic timber shed on East side with proper gable roof
   const shed = new THREE.Group();
   shed.position.set(halfW + 10.5, -0.18, -halfH * 0.35);
   shed.rotation.y = -Math.PI / 2;
@@ -1496,38 +1627,54 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   shed.add(shedBody, shedGable, shedRoof);
   group.add(shed);
 
-  // Rustic country gravel road & farm driveway connecting the actual lot gate cleanly to the countryside!
   const countryRoadZ = halfH + 14.5;
-  const dirtRoadMat = new THREE.MeshStandardMaterial({ color: 0xbba57d, roughness: 0.94 });
-  const countryRoad = new THREE.Mesh(new THREE.PlaneGeometry(360, 6.2), dirtRoadMat);
-  countryRoad.rotation.x = -Math.PI / 2;
-  countryRoad.position.set(0, -0.155, countryRoadZ);
-  countryRoad.receiveShadow = true;
-  group.add(countryRoad);
+  const ruralDirtSegs = [{ x: 0, y: -0.155, z: countryRoadZ, w: 360, d: 6.2 }];
 
   const westLaneX = -(halfW + 10.5);
   if (ent.side === 'west') {
-    // Gravel connector running out of the West farm gate and curving South to meet the Country Road
     const spurLen = Math.abs(westLaneX) - (halfW + 1.8) + 3.0;
-    const westSpur = new THREE.Mesh(new THREE.PlaneGeometry(spurLen, ent.gateW + 0.4), dirtRoadMat);
-    westSpur.rotation.x = -Math.PI / 2;
-    westSpur.position.set(-(halfW + 1.8 + (spurLen - 3.0) * 0.5), -0.152, ent.z);
-    westSpur.receiveShadow = true;
-    group.add(westSpur);
-
+    ruralDirtSegs.push({
+      x: -(halfW + 1.8 + (spurLen - 3.0) * 0.5),
+      y: -0.152,
+      z: ent.z,
+      w: spurLen,
+      d: ent.gateW + 0.4,
+    });
     const dropLen = countryRoadZ - ent.z + ent.gateW * 0.5;
-    const westDrop = new THREE.Mesh(new THREE.PlaneGeometry(6.4, dropLen), dirtRoadMat);
-    westDrop.rotation.x = -Math.PI / 2;
-    westDrop.position.set(westLaneX, -0.152, ent.z - ent.gateW * 0.5 + dropLen * 0.5);
-    westDrop.receiveShadow = true;
-    group.add(westDrop);
+    ruralDirtSegs.push({
+      x: westLaneX,
+      y: -0.152,
+      z: ent.z - ent.gateW * 0.5 + dropLen * 0.5,
+      w: 6.4,
+      d: dropLen,
+    });
   } else {
     const driveLen = countryRoadZ - (halfH + 1.8);
-    const farmDrive = new THREE.Mesh(new THREE.PlaneGeometry(ent.gateW + 0.4, driveLen + 1.2), dirtRoadMat);
-    farmDrive.rotation.x = -Math.PI / 2;
-    farmDrive.position.set(ent.x, -0.152, halfH + 1.8 + driveLen * 0.5);
-    farmDrive.receiveShadow = true;
-    group.add(farmDrive);
+    ruralDirtSegs.push({
+      x: ent.x,
+      y: -0.152,
+      z: halfH + 1.8 + driveLen * 0.5,
+      w: ent.gateW + 0.4,
+      d: driveLen + 1.2,
+    });
+  }
+  const ruralRoadMat = dirtTex
+    ? new THREE.MeshStandardMaterial({
+        map: dirtTex,
+        bumpMap: dirtBumpTex || null,
+        bumpScale: 0.095,
+        color: 0xd6c3a4,
+        roughness: 0.98,
+        metalness: 0.0,
+      })
+    : new THREE.MeshStandardMaterial({ color: 0xbba57d, roughness: 0.97, metalness: 0.0 });
+  for (const seg of ruralDirtSegs) {
+    const mesh = new THREE.Mesh(createTiledPlaneGeo(seg.w, seg.d, 9.5), ruralRoadMat);
+    mesh.rotation.x = -Math.PI / 2;
+    const yOff = seg.d > seg.w ? 0.0015 : 0;
+    mesh.position.set(seg.x, seg.y + yOff, seg.z);
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
 
   const isClearOfRuralRoad = (x, z, pad = 4.6) => {
@@ -1541,7 +1688,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     return true;
   };
 
-  // Wooden split-rail farm fence around perimeter with a wide open farm gate at the actual lot entrance!
   const fencePosts = [];
   const fenceRails = [];
   const addRailFence = (x1, z1, x2, z2) => {
@@ -1585,7 +1731,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), woodMat, fencePosts);
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), woodMat, fenceRails);
 
-  // Horizontal cylinder hay bales rotated naturally in XZ (strictly clear of road & driveway)
   const baleGeo = new THREE.CylinderGeometry(0.84, 0.84, 1.52, 10);
   baleGeo.rotateZ(Math.PI / 2);
   const baleClusters = [
@@ -1597,7 +1742,7 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   ];
   const bales = [];
   for (const [cx, cz] of baleClusters) {
-    if (!isClearOfRuralRoad(cx, cz, 2.5)) continue;
+    if (!isClearOfRuralRoad(cx, cz, 3.8)) continue;
     bales.push(
       { x: cx, y: 0.66, z: cz, ry: rng() * Math.PI },
       { x: cx + 1.9, y: 0.66, z: cz + 0.4, ry: rng() * Math.PI },
@@ -1613,7 +1758,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     { castShadow: true }
   );
 
-  // Dense multi-ring countryside forest (clear of barn, shed & country road!)
   const pines = [];
   const oaks = [];
   const farPines = [];
@@ -1628,12 +1772,12 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     const pz = Math.sin(a) * rz;
     if (!isClearOfRuralRoad(px, pz, 2.8)) continue;
     if (Math.hypot(px - barnX, pz - barnZ) < 13.0) continue;
+    if (Math.hypot(px - (barnX + 8.6), pz - (barnZ - 1.0)) < 6.4) continue;
     if (Math.hypot(px - (halfW + 10.5), pz - -halfH * 0.35) < 7.5) continue;
     const sc = 0.95 + rng() * 0.55;
     if (i % 3 !== 0) pines.push({ x: px, z: pz, scale: sc });
     else oaks.push({ x: px, z: pz, scale: sc });
   }
-  // Vast patchwork of golden crop fields & pastures stretching to the horizon
   const fieldCols = [0xc2a84f, 0x89ab52, 0x6f9948, 0xb59148, 0x7ba44c];
   const fields = [];
   for (let fx = -145; fx <= 145; fx += 28) {
@@ -1658,7 +1802,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }),
     fields
   );
-  // Outer forest belts & tree lines across the countryside (clear of country road!)
   for (let i = 0; i < 320; i++) {
     const a = (i / 320) * Math.PI * 2 + (rng() - 0.5) * 0.14;
     const ring = i % 6;
@@ -1671,7 +1814,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     if (i % 3 !== 0) farPines.push({ x: px, z: pz, scale: sc });
     else farOaks.push({ x: px, z: pz, scale: sc });
   }
-  // Distant countryside cottages & farmsteads dotting the hills (clear of country road!)
   const farFarmBodies = [];
   const farFarmRoofs = [];
   for (let i = 0; i < 24; i++) {
@@ -1691,7 +1833,6 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, flatShading: true }), farFarmBodies);
   addInstancedBatch(group, createHipRoofGeo(0.08, 0.24), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, flatShading: true }), farFarmRoofs);
 
-  // Mid & far rolling green hill and mountain rings wrapping 360° around the countryside
   addHorizonHillRing(group, {
     innerR: 72,
     outerR: 122,
@@ -1720,6 +1861,9 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
     const bx = Math.cos(a) * (halfW + 5.2 + rng() * 4.5);
     const bz = Math.sin(a) * (halfH + 5.2 + rng() * 4.5);
     if (!isClearOfRuralRoad(bx, bz, 2.2)) continue;
+    if (Math.hypot(bx - barnX, bz - barnZ) < 9.5) continue;
+    if (Math.hypot(bx - (barnX + 8.6), bz - (barnZ - 1.0)) < 5.5) continue;
+    if (Math.hypot(bx - (halfW + 10.5), bz - -halfH * 0.35) < 6.0) continue;
     bushes.push({ x: bx, z: bz, scale: 0.55 + rng() * 0.35 });
   }
   addInstancedPineTrees(group, pines, rng, true);
@@ -1729,10 +1873,7 @@ function buildRuralScenery(group, { width, height, rng, entrance }) {
   addInstancedBushes(group, bushes, rng);
 }
 
-// ============================================================================
-// BIOME 4: DENSE INDUSTRIAL / FREIGHT YARD
-// ============================================================================
-function buildIndustrialScenery(group, { width, height, rng, entrance }) {
+function buildIndustrialScenery(group, { width, height, rng, entrance, asphaltTex, asphaltBumpTex }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
   const ent = entrance || { side: 'south', x: 0, z: halfH, gateW: 8.4 };
@@ -1773,8 +1914,9 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
   const containerCols = [0xdc2626, 0x2563eb, 0xea580c, 0x0d9488, 0xd97706, 0x4f46e5, 0x059669];
   const containers = [];
   for (let col = 0; col < 3; col++) {
-    for (let z = -halfH - 2; z <= halfH + 8; z += 8.6) {
+    for (let z = -halfH + 1.2; z <= halfH + 8; z += 8.6) {
       for (const sign of [-1, 1]) {
+        if (ent.side === 'west' && sign === -1 && Math.abs(z - ent.z) < entHalf + 5.0) continue;
         const x = sign * (halfW + 6.8 + col * 3.4);
         const maxLevels = z > halfH * 0.5 ? 1 : col === 0 ? 2 : 3;
         const levels = 1 + Math.floor(rng() * maxLevels);
@@ -1800,23 +1942,34 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
     { castShadow: true, receiveShadow: true }
   );
 
-  // Twin yellow container gantry cranes straddling the West & East container yards (NOT sitting in a road!)
   const craneMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, metalness: 0.4, flatShading: true });
   for (const sign of [-1, 1]) {
+    let craneZ = 0;
+    if (ent.side === 'west' && sign === -1 && Math.abs(craneZ - ent.z) < entHalf + 6.0) {
+      craneZ = ent.z > 0 ? -halfH * 0.45 : halfH * 0.45;
+    }
     const cg = new THREE.Group();
-    cg.position.set(sign * (halfW + 10.2), -0.18, -halfH * 0.15);
-    cg.rotation.y = Math.PI / 2;
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 14.5, 0.9), craneMat);
-    legL.position.set(-4.8, 7.25, 0);
-    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 14.5, 0.9), craneMat);
-    legR.position.set(4.8, 7.25, 0);
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(16.0, 1.1, 1.1), craneMat);
-    boom.position.set(0, 14.2, 0);
-    cg.add(legL, legR, boom);
+    cg.position.set(sign * (halfW + 10.2), -0.18, craneZ);
+    for (const lx of [-5.5, 5.5]) {
+      for (const lz of [-3.2, 3.2]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.85, 13.8, 0.85), craneMat);
+        leg.position.set(lx, 6.9, lz);
+        leg.castShadow = true;
+        cg.add(leg);
+      }
+      const sideTie = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.9, 7.2), craneMat);
+      sideTie.position.set(lx, 13.6, 0);
+      cg.add(sideTie);
+    }
+    for (const lz of [-3.2, 3.2]) {
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(13.6, 1.05, 0.85), craneMat);
+      girder.position.set(0, 13.8, lz);
+      girder.castShadow = true;
+      cg.add(girder);
+    }
     group.add(cg);
   }
 
-  // Yellow safety bollards with a clear open truck gate entrance aligned to the lot entrance
   const bollards = [];
   for (let x = -halfW - 1; x <= halfW + 1; x += 3.6) {
     if (!(ent.side === 'south' && Math.abs(x - ent.x) < entHalf + 1.4)) {
@@ -1832,15 +1985,12 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
     { castShadow: true }
   );
 
-  // Endless freight roads with strict road-corridor clearance for ALL warehouses, containers, tanks & trees!
-  const indRoadMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.9 });
   const indRoadW = 7.4;
   const indRoadZs = [-(halfH + 24), halfH + 24, -(halfH + 62), halfH + 62, -(halfH + 100), halfH + 100, -(halfH + 138), halfH + 138];
   const indRoadXs = [-(halfW + 28), halfW + 28, -(halfW + 68), halfW + 68, -(halfW + 108), halfW + 108, -(halfW + 148), halfW + 148];
   const indRoads = [];
   for (const rz of indRoadZs) indRoads.push({ x: 0, y: -0.16, z: rz, rx: -Math.PI / 2, sx: 380, sy: indRoadW, sz: 1 });
   for (const rx of indRoadXs) indRoads.push({ x: rx, y: -0.16, z: 0, rx: -Math.PI / 2, sx: indRoadW, sy: 380, sz: 1 });
-  // Paved freight gate access road connecting the actual yard gate to the adjacent Logistics Road
   if (ent.side === 'west') {
     const gateDriveLen = (halfW + 28) - (halfW + 1.8);
     indRoads.push({
@@ -1864,23 +2014,26 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
       sz: 1,
     });
   }
-  addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), indRoadMat, indRoads, { receiveShadow: true });
+  addWeatheredRoads(group, indRoads, { asphaltTex, asphaltBumpTex, tint: 0xffffff, fallbackColor: 0x374151 });
 
-  // Clean yellow dashed centerlines on the inner logistics avenues (broken at intersections!)
   const indDashes = [];
-  for (let x = -140; x <= 140; x += 5.4) {
-    if (indRoadXs.some((rx) => Math.abs(x - rx) < indRoadW * 0.5 + 3.0)) continue;
+  for (let x = -180; x <= 180; x += 5.4) {
+    if (indRoadXs.some((rx) => Math.abs(x - rx) < indRoadW * 0.5 + 2.8)) continue;
     indDashes.push({ x, y: -0.148, z: -(halfH + 24), rx: -Math.PI / 2, sx: 2.3, sy: 0.16, sz: 1 });
     if (!(ent.side === 'south' && Math.abs(x - ent.x) < entHalf + 2.5)) {
       indDashes.push({ x, y: -0.148, z: (halfH + 24), rx: -Math.PI / 2, sx: 2.3, sy: 0.16, sz: 1 });
     }
+    indDashes.push({ x, y: -0.148, z: -(halfH + 62), rx: -Math.PI / 2, sx: 2.3, sy: 0.16, sz: 1 });
+    indDashes.push({ x, y: -0.148, z:  (halfH + 62), rx: -Math.PI / 2, sx: 2.3, sy: 0.16, sz: 1 });
   }
-  for (let z = -140; z <= 140; z += 5.4) {
-    if (indRoadZs.some((rz) => Math.abs(z - rz) < indRoadW * 0.5 + 3.0)) continue;
+  for (let z = -180; z <= 180; z += 5.4) {
+    if (indRoadZs.some((rz) => Math.abs(z - rz) < indRoadW * 0.5 + 2.8)) continue;
     if (!(ent.side === 'west' && Math.abs(z - ent.z) < entHalf + 2.5)) {
       indDashes.push({ x: -(halfW + 28), y: -0.148, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.3, sz: 1 });
     }
     indDashes.push({ x: (halfW + 28), y: -0.148, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.3, sz: 1 });
+    indDashes.push({ x: -(halfW + 68), y: -0.148, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.3, sz: 1 });
+    indDashes.push({ x:  (halfW + 68), y: -0.148, z, rx: -Math.PI / 2, sx: 0.16, sy: 2.3, sz: 1 });
   }
   addInstancedBatch(group, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xfacc15 }), indDashes);
 
@@ -1895,12 +2048,11 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
     return true;
   };
 
-  // Perimeter trees placed strictly outside road corridors & truck gates!
   const trees = [];
   for (let i = 0; i < 32; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const tx = side * (halfW + 19.5 + rng() * 3.2);
-    const tz = -halfH - 2 + (i / 32) * (height + 16);
+    const tz = -halfH + 1.5 + (i / 32) * (height + 12);
     if (!isClearOfIndRoads(tx, tz, 2.5, 2.5)) continue;
     trees.push({ x: tx, z: tz, scale: 0.9 + rng() * 0.4 });
   }
@@ -1977,10 +2129,7 @@ function buildIndustrialScenery(group, { width, height, rng, entrance }) {
   });
 }
 
-// ============================================================================
-// BIOME 5: DENSE COASTAL / HARBOR PIER (True Sailboats, Pyramid Cabanas, Palms)
-// ============================================================================
-function buildCoastalScenery(group, { width, height, rng, entrance }) {
+function buildCoastalScenery(group, { width, height, rng, entrance, asphaltTex, asphaltBumpTex }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
   const ent = entrance || { side: 'south', x: 0, z: halfH, gateW: 6.0 };
@@ -1994,7 +2143,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   });
   const foamMat = new THREE.MeshBasicMaterial({ color: 0xe0f7ff, transparent: true, opacity: 0.85 });
 
-  // Endless ocean plane stretching well beyond the fog horizon (1400 x 700)
   const water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 700), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.set(0, -0.12, -(halfH + 353.5));
@@ -2008,7 +2156,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   const pilingMat = new THREE.MeshStandardMaterial({ color: 0x78563a, roughness: 0.92, flatShading: true });
   const deckMat = new THREE.MeshStandardMaterial({ color: 0xb68d5c, roughness: 0.88, flatShading: true });
   const pierX = -halfW * 0.32;
-  // Wooden pier joins seamlessly flush to the north boardwalk apron (z = -(halfH + 2.2))
   const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.26, 17.5), deckMat);
   pierDeck.position.set(pierX, 0.06, -(halfH + 10.95));
   pierDeck.castShadow = true;
@@ -2017,7 +2164,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
 
   const pilings = [];
   for (let x = -halfW - 14; x <= halfW + 14; x += 3.2) {
-    // Keep the pier entrance cleanly open so pedestrians walk straight from the boardwalk onto the pier!
     if (Math.abs(x - pierX) < 3.0) continue;
     pilings.push({ x, y: 0.42, z: -(halfH + 3.1) });
   }
@@ -2026,7 +2172,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   }
   addInstancedBatch(group, new THREE.CylinderGeometry(0.2, 0.22, 1.25, 6), pilingMat, pilings, { castShadow: true });
 
-  // Hero Red & White Striped Lighthouse
   const lh = new THREE.Group();
   lh.position.set(halfW + 11.5, -0.18, -(halfH + 12.5));
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x7b848c, roughness: 0.92, flatShading: true });
@@ -2057,7 +2202,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   lh.add(lantern, cap);
   group.add(lh);
 
-  // Properly modeled Sailboats (tapered hull + vertical wooden mast + crisp triangular sail!)
   const boatHulls = [];
   const boatMasts = [];
   const boatSails = [];
@@ -2066,7 +2210,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
     const bx = -140 + (i / 23) * 280 + (rng() - 0.5) * 6.0;
     const bz = -(halfH + 14.0 + rng() * 115.0);
     if (Math.hypot(bx - (halfW + 11.5), bz - -(halfH + 12.5)) < 8.5) continue;
-    // Keep sailboats cleanly clear of the wooden pier!
     if (Math.abs(bx - pierX) < 5.8 && bz > -(halfH + 24.0)) continue;
     const ry = rng() * Math.PI * 2;
     boatHulls.push({ x: bx, y: -0.1, z: bz, ry, color: hullCols[i % hullCols.length] });
@@ -2094,26 +2237,43 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
     { castShadow: true }
   );
 
-  // Beachfront cabanas with true axis-aligned pyramid roofs!
+  const coastRoadZ = halfH + 15.5;
+  const coastWestLaneX = -(halfW + 13.5);
+  const isClearOfCoastRoad = (x, z, pad = 3.2) => {
+    if (Math.abs(z - coastRoadZ) < 3.2 + pad) return false;
+    if (ent.side === 'west') {
+      if (x < -halfW && x > coastWestLaneX - 4.0 && Math.abs(z - ent.z) < entHalf + pad) return false;
+      if (z > ent.z - entHalf && z < coastRoadZ + 2 && Math.abs(x - coastWestLaneX) < 3.4 + pad) return false;
+    } else {
+      if (z > halfH && z < coastRoadZ + 2 && Math.abs(x - ent.x) < entHalf + 0.4 + pad) return false;
+    }
+    return true;
+  };
+
   const cabanaBodies = [];
   const cabanaRoofs = [];
   const cabanaCols = [0x38bdf8, 0xfb7185, 0xfbbf24, 0x34d399, 0xa78bfa];
   for (let i = 0; i < 5; i++) {
     const cz = -halfH + 2.5 + i * 6.8;
-    cabanaBodies.push({ x: -(halfW + 8.8), y: 1.22, z: cz, sx: 4.2, sy: 2.8, sz: 4.4 });
-    cabanaRoofs.push({
-      x: -(halfW + 8.8),
-      y: 2.6,
-      z: cz,
-      sx: 4.2,
-      sy: 1.75,
-      sz: 4.4,
-      color: cabanaCols[i % cabanaCols.length],
-    });
-    if (i > 0) {
-      cabanaBodies.push({ x: halfW + 8.8, y: 1.22, z: cz, sx: 4.2, sy: 2.8, sz: 4.4 });
+    if (cz > coastRoadZ - 6.2) continue;
+    const wx = -(halfW + 8.8);
+    if (isClearOfCoastRoad(wx, cz, 2.8)) {
+      cabanaBodies.push({ x: wx, y: 1.22, z: cz, sx: 4.2, sy: 2.8, sz: 4.4 });
       cabanaRoofs.push({
-        x: halfW + 8.8,
+        x: wx,
+        y: 2.6,
+        z: cz,
+        sx: 4.2,
+        sy: 1.75,
+        sz: 4.4,
+        color: cabanaCols[i % cabanaCols.length],
+      });
+    }
+    const ex = halfW + 8.8;
+    if (i > 0 && isClearOfCoastRoad(ex, cz, 2.8)) {
+      cabanaBodies.push({ x: ex, y: 1.22, z: cz, sx: 4.2, sy: 2.8, sz: 4.4 });
+      cabanaRoofs.push({
+        x: ex,
         y: 2.6,
         z: cz,
         sx: 4.2,
@@ -2138,20 +2298,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
     { castShadow: true }
   );
 
-  const coastRoadZ = halfH + 15.5;
-  const coastWestLaneX = -(halfW + 13.5);
-  const isClearOfCoastRoad = (x, z, pad = 3.2) => {
-    if (Math.abs(z - coastRoadZ) < 3.2 + pad) return false;
-    if (ent.side === 'west') {
-      if (x < -halfW && x > coastWestLaneX - 4.0 && Math.abs(z - ent.z) < entHalf + pad) return false;
-      if (z > ent.z - entHalf && z < coastRoadZ + 2 && Math.abs(x - coastWestLaneX) < 3.4 + pad) return false;
-    } else {
-      if (z > halfH && z < coastRoadZ + 2 && Math.abs(x - ent.x) < entHalf + 0.4 + pad) return false;
-    }
-    return true;
-  };
-
-  // Palm grove (skipping cabanas, coastal boulevard & lot access driveway!) + coastal boulders + dune bushes
   const palms = [];
   const rocks = [];
   const bushes = [];
@@ -2179,7 +2325,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   addInstancedBatch(group, new THREE.IcosahedronGeometry(1, 0), rockMat, rocks, { castShadow: true });
   addInstancedBushes(group, bushes, rng);
 
-  // Distant offshore tropical islands & rocky sea stacks dotting the ocean horizon!
   const islandRocks = [];
   const islandSand = [];
   const farPalms = [];
@@ -2197,40 +2342,39 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   addInstancedBatch(group, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xe6d2a2, roughness: 0.92, flatShading: true }), islandSand);
   addInstancedBatch(group, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), islandRocks);
 
-  // Coastal Boulevard + paved beach lot access driveway + dashed centerlines!
-  const coastRoadMat = new THREE.MeshStandardMaterial({ color: 0x3b424f, roughness: 0.88 });
-  const coastRoad = new THREE.Mesh(new THREE.PlaneGeometry(380, 6.2), coastRoadMat);
-  coastRoad.rotation.x = -Math.PI / 2;
-  coastRoad.position.set(0, -0.155, coastRoadZ);
-  coastRoad.receiveShadow = true;
-  group.add(coastRoad);
-
+  const coastRoadSegs = [{ x: 0, y: -0.155, z: coastRoadZ, w: 380, d: 6.2 }];
   if (ent.side === 'west') {
     const spurLen = Math.abs(coastWestLaneX) - (halfW + 1.8) + 3.0;
-    const coastSpur = new THREE.Mesh(new THREE.PlaneGeometry(spurLen, ent.gateW + 0.4), coastRoadMat);
-    coastSpur.rotation.x = -Math.PI / 2;
-    coastSpur.position.set(-(halfW + 1.8 + (spurLen - 3.0) * 0.5), -0.152, ent.z);
-    coastSpur.receiveShadow = true;
-    group.add(coastSpur);
-
+    coastRoadSegs.push({
+      x: -(halfW + 1.8 + (spurLen - 3.0) * 0.5),
+      y: -0.152,
+      z: ent.z,
+      w: spurLen,
+      d: ent.gateW + 0.4,
+    });
     const dropLen = coastRoadZ - ent.z + entHalf;
-    const coastDrop = new THREE.Mesh(new THREE.PlaneGeometry(6.4, dropLen), coastRoadMat);
-    coastDrop.rotation.x = -Math.PI / 2;
-    coastDrop.position.set(coastWestLaneX, -0.152, ent.z - entHalf + dropLen * 0.5);
-    coastDrop.receiveShadow = true;
-    group.add(coastDrop);
+    coastRoadSegs.push({
+      x: coastWestLaneX,
+      y: -0.152,
+      z: ent.z - entHalf + dropLen * 0.5,
+      w: 6.4,
+      d: dropLen,
+    });
   } else {
     const coastDriveLen = coastRoadZ - (halfH + 1.8);
-    const coastDrive = new THREE.Mesh(new THREE.PlaneGeometry(ent.gateW + 0.4, coastDriveLen + 1.0), coastRoadMat);
-    coastDrive.rotation.x = -Math.PI / 2;
-    coastDrive.position.set(ent.x, -0.152, halfH + 1.8 + coastDriveLen * 0.5);
-    coastDrive.receiveShadow = true;
-    group.add(coastDrive);
+    coastRoadSegs.push({
+      x: ent.x,
+      y: -0.152,
+      z: halfH + 1.8 + coastDriveLen * 0.5,
+      w: ent.gateW + 0.4,
+      d: coastDriveLen + 1.0,
+    });
   }
+  addWeatheredRoads(group, coastRoadSegs, { asphaltTex, asphaltBumpTex, tint: 0xffffff, fallbackColor: 0x3b424f });
 
   const coastDashes = [];
   const dashGapX = ent.side === 'west' ? coastWestLaneX : ent.x;
-  for (let x = -140; x <= 140; x += 5.0) {
+  for (let x = -182; x <= 182; x += 5.0) {
     if (Math.abs(x - dashGapX) < entHalf + 2.5) continue;
     coastDashes.push({ x, y: -0.145, z: coastRoadZ, rx: -Math.PI / 2, sx: 2.1, sy: 0.14, sz: 1 });
   }
@@ -2242,9 +2386,9 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   for (let gx = -148; gx <= 148; gx += 13.5) {
     for (let gz = -halfH + 4; gz <= 148; gz += 13.5) {
       if (Math.abs(gx) < halfW + 14 && gz < halfH + 22) continue;
-      if (Math.abs(gz - coastRoadZ) < 7.2) continue;
       const px = gx + (rng() - 0.5) * 2.5;
       const pz = gz + (rng() - 0.5) * 2.5;
+      if (!isClearOfCoastRoad(px, pz, 5.2)) continue;
       if (rng() < 0.42) {
         farPalms.push({ x: px, z: pz, scale: 0.95 + rng() * 0.55 });
         continue;
@@ -2279,7 +2423,6 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   addInstancedBatch(group, createPyramidRoofGeo(0.1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, flatShading: true }), farResortRoofs);
   addInstancedPalmTrees(group, farPalms, rng, false);
 
-  // Coastal green headlands & hills wrapping the landward West, East, and South horizon!
   addHorizonHillRing(group, {
     innerR: 130,
     outerR: 192,
@@ -2294,14 +2437,9 @@ function buildCoastalScenery(group, { width, height, rng, entrance }) {
   });
 }
 
-// ============================================================================
-// FREE ROAM UNIFIED METROPOLIS BUILDER (Seamless Endless City Grid)
-// Builds all surrounding city blocks aligned 1:1 with the drivable 54m x 42m
-// downtown grid (120m x 96m core) with strict Right-Hand Traffic markings!
-// ============================================================================
-function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, isGolden }) {
-  const halfW = width * 0.5;   // 60
-  const halfH = height * 0.5;  // 48
+function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, isGolden, concreteBumpTex, grassTex, grassBumpTex }) {
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
   const grid = level.cityGrid || {};
   const pitchX = grid.pitchX ?? 54;
   const pitchZ = grid.pitchZ ?? 42;
@@ -2334,14 +2472,14 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
   const outerLampBulbs = [];
 
   const facadePalette = [
-    0xf1f5f9, // cool limestone
-    0xede5da, // warm sandstone
-    0xdbeafe, // glass curtain blue
-    0xe8d5c4, // warm brick/terracotta
-    0xd4dce6, // architectural slate
-    0xf3ead8, // classic cream
-    0xdce6de, // sage concrete
-    0xe2e8f0, // crisp pearl
+    0xf1f5f9,
+    0xede5da,
+    0xdbeafe,
+    0xe8d5c4,
+    0xd4dce6,
+    0xf3ead8,
+    0xdce6de,
+    0xe2e8f0,
   ];
   const awningPalette = [0xdc2626, 0x2563eb, 0xd97706, 0x059669, 0x7c3aed, 0x0284c7, 0x334155];
 
@@ -2401,9 +2539,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     }
   };
 
-  // Helper mapping non-zero block index -> exact block center & width
-  //   |ix| === 1 -> x = ±27.5, width = 41m (flush with Main St ±7 & West/East St ±48!)
-  //   |ix| >=  2 -> x = ±81, ±135, ±189, width = 42m (flush with West/East St ±60 & outer avenues!)
   const getBlockX = (ix) => {
     if (Math.abs(ix) === 1) return { cx: ix * 27.5, bw: innerBlockW };
     return { cx: (ix > 0 ? ix - 0.5 : ix + 0.5) * pitchX, bw: outerBlockW };
@@ -2416,7 +2551,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
   for (const ix of xIndices) {
     const { cx, bw: blockW } = getBlockX(ix);
     for (const iz of zIndices) {
-      // Skip the 4 interior handcrafted drivable downtown blocks
       if (Math.abs(ix) === 1 && Math.abs(iz) === 1) continue;
 
       const { cz, bd: blockDepth } = getBlockZ(iz);
@@ -2429,7 +2563,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
         blockCurbs.push({ x: cx, y: 0.06, z: cz, sx: blockW + 0.2, sy: 0.12, sz: blockDepth + 0.2 });
       }
 
-      // Natural urban pocket parks scattered in outer city blocks (~14% of Ring-2+ blocks)
       const isPocketPark = ring >= 3 && rng() < 0.14;
       if (isPocketPark) {
         parkLawns.push({ x: cx, y: 0.27, z: cz, sx: blockW - 4.0, sy: 0.06, sz: blockDepth - 4.0 });
@@ -2446,7 +2579,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
       }
 
       if (isRing1) {
-        // Detailed street-fronting Ring-1 city blocks (3x2 = 6 varied buildings per 41-42m x 30m block!)
         const subOffsets = [
           { ox: -12.4, oz: -6.4 },
           { ox:   0.0, oz: -6.4 },
@@ -2460,14 +2592,12 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
           const bd = 9.2 + rng() * 2.0;
           const bx = cx + sub.ox + (rng() - 0.5) * 0.7;
           const bz = cz + sub.oz + (rng() - 0.5) * 0.6;
-          // Keep immediate south-facing row charming low-to-mid-rise for clear camera sightlines
           const bh = isSouthFront
             ? 5.2 + rng() * 3.8
             : (iz < 0 ? 11.0 : 8.5) + rng() * 12.0;
           pushBuilding(bx, bz, bw, bd, bh, true);
         }
 
-        // Facing sidewalk trees, hydrants & streetlamps along Ring-1 curbs fronting drivable avenues
         if (iz === -2 && Math.abs(ix) <= 2) {
           const curbZ = cz + blockDepth * 0.5 - 1.3;
           for (const ox of [-16.0, -5.4, 5.4, 16.0]) {
@@ -2521,7 +2651,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
           }
         }
       } else {
-        // Outer metropolis skyline blocks (Ring 3-5): dense downtown towers
         const slots = [
           { ox: -12.0, oz: -5.4, bw: 12.2, bd: 11.8 },
           { ox:   1.4, oz: -4.8, bw: 11.4, bd: 12.6 },
@@ -2546,9 +2675,23 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     }
   }
 
-  // Render surrounding sidewalk slabs, curbs & pocket parks
-  const swMat = new THREE.MeshStandardMaterial({ map: swTex, color: 0xe2e8f0, roughness: 0.86 });
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x9aa5b4, roughness: 0.84, flatShading: true });
+  const citySwBump = concreteBumpTex ? cloneTextureRepeat(concreteBumpTex, 6, 4) : null;
+  const swMat = new THREE.MeshStandardMaterial({
+    map: swTex,
+    bumpMap: citySwBump,
+    bumpScale: 0.055,
+    color: 0xe6ebf2,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
+  const curbMat = new THREE.MeshStandardMaterial({
+    map: swTex,
+    bumpMap: citySwBump,
+    bumpScale: 0.05,
+    color: 0xa0abb8,
+    roughness: 0.94,
+    metalness: 0.0,
+  });
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), swMat, blockSlabs, {
     castShadow: false,
     receiveShadow: true,
@@ -2558,10 +2701,19 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     receiveShadow: true,
   });
   if (parkLawns.length) {
+    const pocketGrassTex = grassTex ? cloneTextureRepeat(grassTex, 4.0, 3.0) : null;
+    const pocketGrassBump = grassBumpTex ? cloneTextureRepeat(grassBumpTex, 4.0, 3.0) : null;
     addInstancedBatch(
       group,
       new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x4f9a5b, roughness: 0.92, flatShading: true }),
+      new THREE.MeshStandardMaterial({
+        map: pocketGrassTex,
+        bumpMap: pocketGrassBump,
+        bumpScale: 0.06,
+        color: 0x4f9a5b,
+        roughness: 0.97,
+        metalness: 0.0,
+      }),
       parkLawns,
       { receiveShadow: true }
     );
@@ -2655,7 +2807,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
   addInstancedBatch(group, new THREE.BoxGeometry(0.6, 0.12, 0.6), poleMat, outerLampHeads);
   addInstancedBatch(group, new THREE.BoxGeometry(0.42, 0.06, 0.42), bulbMat, outerLampBulbs);
 
-  // Continuous double-yellow avenue centerlines & outer crosswalks on ALL continuing outer streets!
   const yellowLines = [];
   const outerCrosswalks = [];
   const nsAvenues = [-162, -108, -54, 0, 54, 108, 162];
@@ -2665,10 +2816,18 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     for (const iz of [-4, -3, -2, -1, 1, 2, 3, 4]) {
       const { cz } = getBlockZ(iz);
       if (Math.abs(ax) <= 54 && Math.abs(iz) === 1) continue;
-      const segLen = blockD - 7.2;
+      let segCenterZ = cz;
+      let segLen = blockD - 2.4;
+      if (Math.abs(ax) <= 54 && Math.abs(iz) === 2) {
+        const sgn = Math.sign(iz);
+        const startZ = sgn * 48.8;
+        const endZ = sgn * 74.2;
+        segCenterZ = (startZ + endZ) * 0.5;
+        segLen = Math.abs(endZ - startZ);
+      }
       yellowLines.push(
-        { x: ax - 0.16, y: 0.022, z: cz, rx: -Math.PI / 2, sx: 0.13, sy: segLen, sz: 1 },
-        { x: ax + 0.16, y: 0.022, z: cz, rx: -Math.PI / 2, sx: 0.13, sy: segLen, sz: 1 }
+        { x: ax - 0.16, y: 0.022, z: segCenterZ, rx: -Math.PI / 2, sx: 0.13, sy: segLen, sz: 1 },
+        { x: ax + 0.16, y: 0.022, z: segCenterZ, rx: -Math.PI / 2, sx: 0.13, sy: segLen, sz: 1 }
       );
     }
   }
@@ -2676,10 +2835,18 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     for (const ix of [-3, -2, -1, 1, 2, 3]) {
       const { cx, bw: blockW } = getBlockX(ix);
       if (Math.abs(sz) <= 42 && Math.abs(ix) === 1) continue;
-      const segLen = blockW - 7.2;
+      let segCenterX = cx;
+      let segLen = blockW - 2.4;
+      if (Math.abs(sz) <= 42 && Math.abs(ix) === 2) {
+        const sgn = Math.sign(ix);
+        const startX = sgn * 60.8;
+        const endX = sgn * 98.2;
+        segCenterX = (startX + endX) * 0.5;
+        segLen = Math.abs(endX - startX);
+      }
       yellowLines.push(
-        { x: cx, y: 0.022, z: sz - 0.16, rx: -Math.PI / 2, sx: segLen, sy: 0.13, sz: 1 },
-        { x: cx, y: 0.022, z: sz + 0.16, rx: -Math.PI / 2, sx: segLen, sy: 0.13, sz: 1 }
+        { x: segCenterX, y: 0.022, z: sz - 0.16, rx: -Math.PI / 2, sx: segLen, sy: 0.13, sz: 1 },
+        { x: segCenterX, y: 0.022, z: sz + 0.16, rx: -Math.PI / 2, sx: segLen, sy: 0.13, sz: 1 }
       );
     }
   }
@@ -2690,8 +2857,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     yellowLines
   );
 
-  // Outer crosswalks strictly at open outer intersections (connecting real outer sidewalks curb-to-curb,
-  // never tucked under the road-closed barricades!)
   const pushXwalk = (x, z, alongX, wSpan = 11.6) => {
     const halfSpan = wSpan * 0.46;
     const count = Math.max(7, Math.round(wSpan / 1.15));
@@ -2724,7 +2889,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     outerCrosswalks
   );
 
-  // Ambient distant parked cars along continuing outer streets (strict Right-Hand Traffic!)
   const distCarBodies = [];
   const distCarCabins = [];
   const carCols = [0x3b82f6, 0xef4444, 0xe2e8f0, 0xf59e0b, 0x10b981, 0x64748b, 0x8b5cf6];
@@ -2736,14 +2900,12 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
   for (const ax of [-54, 0, 54]) {
     const curbOff = ax === 0 ? 5.5 : 4.6;
     for (const sign of [-1, 1]) {
-      // West curb = Southbound (0), East curb = Northbound (PI)
       pushDistCar(ax - curbOff, sign * 60.0, 0);
       pushDistCar(ax + curbOff, sign * 66.5, Math.PI);
     }
   }
   for (const sz of [-42, 0, 42]) {
     for (const sign of [-1, 1]) {
-      // North curb = Westbound (-PI/2), South curb = Eastbound (+PI/2)
       pushDistCar(sign * 72.0, sz - 4.6, -Math.PI / 2);
       pushDistCar(sign * 84.0, sz + 4.6,  Math.PI / 2);
     }
@@ -2762,8 +2924,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     distCarCabins
   );
 
-  // Municipal orange/white striped road-closed barricades across the 12 outbound street exits
-  // Seated cleanly at the district edge BEFORE the outer crosswalks so crosswalks remain crisp!
   const barTex = createBarricadeStripeTexture();
   const barBoardMat = new THREE.MeshStandardMaterial({ map: barTex, roughness: 0.55 });
   const barLegMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.4, flatShading: true });
@@ -2792,7 +2952,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
     barBeacons.push({ x, y: 1.22, z, sx: 0.22, sy: 0.18, sz: 0.22 });
   };
 
-  // North & South outbound street exits (z = ±48.2 across x = -54, 0, +54)
   for (const ax of [-54, 0, 54]) {
     const offs = ax === 0 ? [-4.2, 0, 4.2] : [-3.5, 0, 3.5];
     const bw = ax === 0 ? 3.1 : 2.7;
@@ -2802,7 +2961,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
       }
     }
   }
-  // West & East outbound street exits (x = ±60.2 across z = -42, 0, +42)
   for (const sz of [-42, 0, 42]) {
     for (const xExit of [-(halfW + 0.2), halfW + 0.2]) {
       for (const off of [-3.5, 0, 3.5]) {
@@ -2816,10 +2974,6 @@ function buildFreeRoamCityScenery(group, level, { width, height, rng, isNight, i
   addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), barBeaconMat, barBeacons);
 }
 
-/**
- * Compute a deterministic, unobstructed driveway entrance along the parking lot perimeter
- * so the lot curb opening, barrier gate, and outside biome access road align with a real driving aisle.
- */
 export function computeLotEntrance(level) {
   if (!level || level.isFreeRoam || !level.lot) return null;
   const halfW = level.lot.width * 0.5;
@@ -2866,10 +3020,563 @@ export function computeLotEntrance(level) {
   return { side: 'west', x: -halfW, z: cz, gateW };
 }
 
-/**
- * Populate high-density instanced biome scenery into `levelGroup`.
- */
-export function buildBiomeEnvironment(levelGroup, level, theme) {
+function buildFreeRoamPortScenery(group, level, { width, height, rng, isNight, asphaltTex, asphaltBumpTex, pouredConcreteTex, pouredConcreteBumpTex }) {
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const quayZ = -(halfH + 1.5);
+
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x0b253a : 0x166b8c,
+    roughness: 0.24,
+    metalness: 0.32,
+    flatShading: true,
+  });
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 720), waterMat);
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(0, -1.55, quayZ - 360);
+  group.add(water);
+
+  const foamMat = new THREE.MeshBasicMaterial({ color: 0xcbefff, transparent: true, opacity: 0.42 });
+  const foam = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1.3), foamMat);
+  foam.rotation.x = -Math.PI / 2;
+  foam.position.set(0, -1.5, quayZ - 0.75);
+  group.add(foam);
+
+  const seawallTex = pouredConcreteTex ? cloneTextureRepeat(pouredConcreteTex, 56, 0.35) : null;
+  const seawallBump = pouredConcreteBumpTex ? cloneTextureRepeat(pouredConcreteBumpTex, 56, 0.35) : null;
+  const seawallMat = new THREE.MeshStandardMaterial({
+    map: seawallTex,
+    bumpMap: seawallBump,
+    bumpScale: 0.07,
+    color: 0x8a94a0,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+  const copingMat = new THREE.MeshStandardMaterial({
+    map: seawallTex,
+    bumpMap: seawallBump,
+    bumpScale: 0.05,
+    color: 0xe0e5ec,
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+  const fenderMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.88, flatShading: true });
+  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.48, flatShading: true });
+
+  const seawall = new THREE.Mesh(new THREE.BoxGeometry(1400, 1.9, 1.4), seawallMat);
+  seawall.position.set(0, -0.92, quayZ + 0.7);
+  seawall.receiveShadow = true;
+  group.add(seawall);
+
+  const coping = new THREE.Mesh(new THREE.BoxGeometry(1400, 0.22, 0.9), copingMat);
+  coping.position.set(0, 0.04, quayZ + 0.45);
+  coping.receiveShadow = true;
+  group.add(coping);
+
+  const fenders = [];
+  const bollards = [];
+  for (let x = -210; x <= 210; x += 12) {
+    fenders.push({ x, y: -0.65, z: quayZ - 0.12, sx: 1.8, sy: 0.85, sz: 0.55 });
+    bollards.push({ x: x + 6, y: 0.34, z: quayZ + 0.55 });
+  }
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), fenderMat, fenders);
+  addInstancedBatch(group, new THREE.CylinderGeometry(0.24, 0.30, 0.55, 8), bollardMat, bollards, { castShadow: true });
+
+  const containerCols = [0xdc2626, 0x2563eb, 0xea580c, 0x0d9488, 0xd97706, 0x4f46e5, 0x059669, 0xf1f5f9];
+  const shipContainers = [];
+  const hullRedMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.78, flatShading: true });
+  const hullNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, flatShading: true });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, flatShading: true });
+  const whiteShipMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.62, flatShading: true });
+  const bridgeGlassMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0xfef08a : 0x0f172a,
+    emissive: isNight ? 0xfde047 : 0x000000,
+    emissiveIntensity: isNight ? 0.85 : 0,
+    roughness: 0.2,
+  });
+  const funnelMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.55, flatShading: true });
+
+  const buildCargoShip = (cx, shipLen, shipBeam, isHero) => {
+    const sg = new THREE.Group();
+    const cz = quayZ - shipBeam * 0.5 - 2.4;
+    sg.position.set(cx, -1.55, cz);
+
+    const halfL = shipLen * 0.5;
+    const halfB = shipBeam * 0.5;
+
+    const lowerSections = [
+      { xB: -halfL * 0.94, zB: halfB * 0.62, xT: -halfL * 0.98, zT: halfB * 0.78 },
+      { xB: -halfL * 0.68, zB: halfB * 0.88, xT: -halfL * 0.68, zT: halfB * 0.95 },
+      { xB:  halfL * 0.58, zB: halfB * 0.88, xT:  halfL * 0.62, zT: halfB * 0.95 },
+      { xB:  halfL * 0.80, zB: halfB * 0.44, xT:  halfL * 0.84, zT: halfB * 0.56 },
+      { xB:  halfL * 0.94, zB: 0.22,         xT:  halfL * 0.97, zT: 0.26 },
+    ];
+    const stripeSections = [
+      { xB: -halfL * 0.98, zB: halfB * 0.78, xT: -halfL * 0.985, zT: halfB * 0.80 },
+      { xB: -halfL * 0.68, zB: halfB * 0.95, xT: -halfL * 0.68,  zT: halfB * 0.96 },
+      { xB:  halfL * 0.62, zB: halfB * 0.95, xT:  halfL * 0.63,  zT: halfB * 0.96 },
+      { xB:  halfL * 0.84, zB: halfB * 0.56, xT:  halfL * 0.85,  zT: halfB * 0.58 },
+      { xB:  halfL * 0.97, zB: 0.26,         xT:  halfL * 0.978, zT: 0.26 },
+    ];
+    const upperSections = [
+      { xB: -halfL * 0.985, zB: halfB * 0.80, xT: -halfL * 1.00, zT: halfB * 0.88 },
+      { xB: -halfL * 0.68,  zB: halfB * 0.96, xT: -halfL * 0.66, zT: halfB * 1.00 },
+      { xB:  halfL * 0.63,  zB: halfB * 0.96, xT:  halfL * 0.68, zT: halfB * 1.00 },
+      { xB:  halfL * 0.85,  zB: halfB * 0.58, xT:  halfL * 0.89, zT: halfB * 0.64 },
+      { xB:  halfL * 0.978, zB: 0.26,         xT:  halfL * 1.05, zT: 0.20 },
+    ];
+    const forecastleSections = [
+      { xB:  halfL * 0.78, zB: halfB * 0.84, xT:  halfL * 0.80, zT: halfB * 0.82 },
+      { xB:  halfL * 0.89, zB: halfB * 0.64, xT:  halfL * 0.91, zT: halfB * 0.62 },
+      { xB:  halfL * 1.05, zB: 0.20,         xT:  halfL * 1.08, zT: 0.18 },
+    ];
+
+    const lowerHull = new THREE.Mesh(createCargoShipHullSectionGeo(lowerSections, -0.35, 1.95, false), hullRedMat);
+    sg.add(lowerHull);
+
+    const bulbBow = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), hullRedMat);
+    bulbBow.scale.set(3.2, 0.92, 1.25);
+    bulbBow.position.set(halfL * 0.955, 0.72, 0);
+    sg.add(bulbBow);
+
+    const waterlineStripe = new THREE.Mesh(createCargoShipHullSectionGeo(stripeSections, 1.94, 2.22, false), whiteShipMat);
+    sg.add(waterlineStripe);
+
+    const upperHull = new THREE.Mesh(createCargoShipHullSectionGeo(upperSections, 2.20, 5.45, true), hullNavyMat);
+    upperHull.castShadow = isHero;
+    upperHull.receiveShadow = isHero;
+    sg.add(upperHull);
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(shipLen * 0.74, 0.16, shipBeam * 0.88), deckMat);
+    deck.position.set(-shipLen * 0.05, 5.52, 0);
+    sg.add(deck);
+
+    const forecastle = new THREE.Mesh(createCargoShipHullSectionGeo(forecastleSections, 5.42, 7.05, true), hullNavyMat);
+    forecastle.castShadow = isHero;
+    sg.add(forecastle);
+
+    const bowMast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 4.6, 6), whiteShipMat);
+    bowMast.position.set(halfL * 0.96, 9.3, 0);
+    sg.add(bowMast);
+
+    const bridgeX = -shipLen * 0.34;
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(10.5, 10.6, shipBeam * 0.76), whiteShipMat);
+    tower.position.set(bridgeX, 10.75, 0);
+    tower.castShadow = isHero;
+    const upperDeckHouse = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.6, shipBeam * 0.62), whiteShipMat);
+    upperDeckHouse.position.set(bridgeX + 0.8, 17.2, 0);
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, shipBeam + 2.6), whiteShipMat);
+    wings.position.set(bridgeX + 1.8, 15.2, 0);
+    const bridgeWin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.92, shipBeam + 2.7), bridgeGlassMat);
+    bridgeWin.position.set(bridgeX + 1.8, 15.35, 0);
+    const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 4.8, 6), whiteShipMat);
+    radarMast.position.set(bridgeX + 1.6, 20.8, 0);
+    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 3.2), whiteShipMat);
+    radarBar.position.set(bridgeX + 1.6, 22.8, 0);
+    const funnel = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 4.0), funnelMat);
+    funnel.position.set(bridgeX - 3.6, 16.9, 0);
+    const funnelCap = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.9, 4.1), hullNavyMat);
+    funnelCap.position.set(bridgeX - 3.6, 19.7, 0);
+    sg.add(tower, upperDeckHouse, wings, bridgeWin, radarMast, radarBar, funnel, funnelCap);
+
+    const bayStartX = -shipLen * 0.20;
+    const bayEndX = shipLen * 0.31;
+    for (let bx = bayStartX; bx <= bayEndX; bx += 8.6) {
+      const isFwdBay = bx > shipLen * 0.24;
+      const rows = isFwdBay ? [-0.65, 0.65] : [-1, 0, 1];
+      for (const row of rows) {
+        const tiers = (isFwdBay ? 1 : 2) + Math.floor(rng() * 3);
+        for (let lv = 0; lv < tiers; lv++) {
+          shipContainers.push({
+            x: cx + bx,
+            y: -1.55 + 5.6 + 1.3 + lv * 2.62,
+            z: cz + row * 3.05,
+            sx: 7.6,
+            sy: 2.6,
+            sz: 2.5,
+            color: containerCols[Math.floor(rng() * containerCols.length)],
+          });
+        }
+      }
+    }
+    group.add(sg);
+  };
+
+  buildCargoShip(0, 114, 17.5, true);
+  buildCargoShip(-148, 102, 16.5, false);
+  buildCargoShip(148, 102, 16.5, false);
+
+  addInstancedBatch(
+    group,
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.26, flatShading: true }),
+    shipContainers,
+    { castShadow: false }
+  );
+
+  const craneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.52, metalness: 0.35, flatShading: true });
+  const craneCableMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6, metalness: 0.5 });
+  for (const cx of [-166, -128, 128, 166]) {
+    const cg = new THREE.Group();
+    cg.position.set(cx, 0, quayZ + 5.2);
+    for (const sx of [-7.5, 7.5]) {
+      for (const sz of [-4.5, 4.5]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 20.5, 1.1), craneMat);
+        leg.position.set(sx, 10.25, sz);
+        cg.add(leg);
+      }
+      for (const by of [12.2, 20.2]) {
+        const sideBeam = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.25, 10.2), craneMat);
+        sideBeam.position.set(sx, by, 0);
+        cg.add(sideBeam);
+      }
+    }
+    for (const sz of [-4.5, 4.5]) {
+      for (const by of [12.2, 20.2]) {
+        const cross = new THREE.Mesh(new THREE.BoxGeometry(16.2, 1.3, 1.1), craneMat);
+        cross.position.set(0, by, sz);
+        cg.add(cross);
+      }
+    }
+    for (const bxOff of [-1.6, 1.6]) {
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.15, 40), craneMat);
+      girder.position.set(bxOff, 19.2, -10.5);
+      cg.add(girder);
+    }
+    const apexBar = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.9, 1.0), craneMat);
+    apexBar.position.set(0, 27.6, 0);
+    cg.add(apexBar);
+    const addOuterStay = (x1, y1, z1, x2, y2, z2, r, mat) => {
+      const p1 = new THREE.Vector3(x1, y1, z1);
+      const p2 = new THREE.Vector3(x2, y2, z2);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, p1.distanceTo(p2), 5), mat);
+      mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+      cg.add(mesh);
+    };
+    for (const sx of [-1.7, 1.7]) {
+      addOuterStay(sx, 20.2, -4.5, sx, 27.6, 0, 0.3, craneMat);
+      addOuterStay(sx, 20.2,  4.5, sx, 27.6, 0, 0.3, craneMat);
+      addOuterStay(sx, 27.6, 0, sx, 19.4, -29.0, 0.1, craneCableMat);
+      addOuterStay(sx, 27.6, 0, sx, 19.4,  8.5,  0.1, craneCableMat);
+    }
+    group.add(cg);
+  }
+
+  const buoys = [];
+  for (let i = 0; i < 10; i++) {
+    const bx = -160 + i * 36 + (rng() - 0.5) * 8;
+    const bz = quayZ - 48 - (i % 2) * 32;
+    buoys.push({ x: bx, y: -0.9, z: bz, sx: 0.9, sy: 1.5, sz: 0.9, color: i % 2 === 0 ? 0xef4444 : 0x22c55e });
+  }
+  addInstancedBatch(group, new THREE.CylinderGeometry(0.45, 0.85, 1.0, 6), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, flatShading: true }), buoys);
+
+  const farHeadlands = [];
+  for (let i = 0; i < 14; i++) {
+    const hx = -260 + (i / 13) * 520 + (rng() - 0.5) * 18;
+    const hz = quayZ - 165 - rng() * 55;
+    const rad = 28 + rng() * 34;
+    const hh = 14 + rng() * 24;
+    farHeadlands.push({ x: hx, y: -1.6 - hh * 0.22, z: hz, ry: rng() * Math.PI * 2, sx: rad * 1.4, sy: hh, sz: rad * 0.9, color: i % 2 === 0 ? 0x4b7059 : 0x5c7c65 });
+  }
+  addInstancedBatch(group, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, flatShading: true }), farHeadlands);
+
+  const gateZ = halfH + 1.2;
+  const fencePostMat = new THREE.MeshStandardMaterial({ color: 0x7b8794, roughness: 0.44, metalness: 0.68, flatShading: true });
+  const fenceFootingMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9, flatShading: true });
+  const fenceWireMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.38, metalness: 0.72 });
+  const baseChainTex = createChainLinkFenceTexture();
+  const sharedChainMeshMat = new THREE.MeshStandardMaterial({
+    map: baseChainTex,
+    alphaTest: 0.28,
+    transparent: false,
+    side: THREE.DoubleSide,
+    roughness: 0.45,
+    metalness: 0.58,
+  });
+
+  const fencePosts = [];
+  const fenceFootings = [];
+  const fenceArms = [];
+  const fenceH = 2.42;
+
+  const addFenceSeg = (x1, z1, x2, z2, outSign = 1) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    if (len < 1) return;
+    const cx = (x1 + x2) * 0.5;
+    const cz = (z1 + z2) * 0.5;
+    const dx = (x2 - x1) / len;
+    const dz = (z2 - z1) / len;
+    const ang = Math.atan2(x2 - x1, z2 - z1);
+
+    const panelGeo = createTiledPlaneGeo(len, fenceH - 0.14, 0.72, 0.72);
+    panelGeo.rotateY(Math.PI / 2);
+    const panel = new THREE.Mesh(panelGeo, sharedChainMeshMat);
+    panel.position.set(cx, 0.10 + (fenceH - 0.14) * 0.5, cz);
+    panel.rotation.y = ang;
+    group.add(panel);
+
+    for (const ry of [0.10, 1.24, fenceH]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), fencePostMat);
+      rail.position.set(cx, ry, cz);
+      rail.rotation.y = ang;
+      group.add(rail);
+    }
+
+    const nx = Math.cos(ang) * outSign;
+    const nz = -Math.sin(ang) * outSign;
+    for (let w = 0; w < 3; w++) {
+      const frac = (w + 1) / 3;
+      const wy = fenceH + frac * 0.44;
+      const wOff = frac * 0.34;
+      const strand = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, len), fenceWireMat);
+      strand.position.set(cx + nx * wOff, wy, cz + nz * wOff);
+      strand.rotation.y = ang;
+      group.add(strand);
+    }
+
+    const postCount = Math.max(2, Math.round(len / 3.8));
+    for (let i = 0; i <= postCount; i++) {
+      const t = i / postCount;
+      const px = x1 + dx * (len * t);
+      const pz = z1 + dz * (len * t);
+      const isEnd = i === 0 || i === postCount;
+      const pScale = isEnd ? 1.35 : 1.0;
+      fencePosts.push({ x: px, y: fenceH * 0.5 + 0.02, z: pz, sx: pScale, sy: fenceH + 0.08, sz: pScale });
+      fenceFootings.push({ x: px, y: 0.08, z: pz, sx: 0.28 * pScale, sy: 0.16, sz: 0.28 * pScale });
+      fenceArms.push({
+        x: px + nx * 0.18,
+        y: fenceH + 0.22,
+        z: pz + nz * 0.18,
+        ry: ang,
+        rz: -outSign * 0.66,
+      });
+    }
+  };
+  addFenceSeg(-(halfW + 1.2), quayZ + 1.4, -(halfW + 1.2), gateZ, -1);
+  addFenceSeg(halfW + 1.2, quayZ + 1.4, halfW + 1.2, gateZ, 1);
+  addFenceSeg(-(halfW + 1.2), gateZ, -10.5, gateZ, 1);
+  addFenceSeg(10.5, gateZ, halfW + 1.2, gateZ, 1);
+
+  addInstancedBatch(group, new THREE.CylinderGeometry(0.055, 0.065, 1.0, 6), fencePostMat, fencePosts, { castShadow: true });
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), fenceFootingMat, fenceFootings);
+  addInstancedBatch(group, new THREE.BoxGeometry(0.05, 0.58, 0.05), fencePostMat, fenceArms);
+
+  const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.55, metalness: 0.35, flatShading: true });
+  const boothMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, flatShading: true });
+  const redArmMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+  const whiteArmMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+
+  const gateG = new THREE.Group();
+  gateG.position.set(0, 0, gateZ);
+  for (const gx of [-10.6, 0, 10.6]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 0.9), gantryMat);
+    col.position.set(gx, 3.1, 0);
+    col.castShadow = true;
+    gateG.add(col);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(22.6, 1.5, 1.3), gantryMat);
+  beam.position.set(0, 6.3, 0);
+  beam.castShadow = true;
+  const signStripe = new THREE.Mesh(new THREE.BoxGeometry(22.7, 0.28, 1.36), bollardMat);
+  signStripe.position.set(0, 5.65, 0);
+  gateG.add(beam, signStripe);
+
+  const kiosk = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 3.6), boothMat);
+  kiosk.position.set(0, 1.4, 0);
+  kiosk.castShadow = true;
+  const kioskWin = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.0, 2.4), bridgeGlassMat);
+  kioskWin.position.set(0, 1.9, 0);
+  gateG.add(kiosk, kioskWin);
+  for (const side of [-1, 1]) {
+    for (let s = 0; s < 6; s++) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.14, 0.1), s % 2 === 0 ? redArmMat : whiteArmMat);
+      seg.position.set(side * (2.2 + s * 1.3), 1.05, 0);
+      gateG.add(seg);
+    }
+  }
+  group.add(gateG);
+
+  const adminG = new THREE.Group();
+  adminG.position.set(-26, 0, gateZ + 11.0);
+  const adminBody = new THREE.Mesh(new THREE.BoxGeometry(18, 6.4, 10), boothMat);
+  adminBody.position.y = 3.2;
+  adminBody.castShadow = true;
+  const adminTrim = new THREE.Mesh(new THREE.BoxGeometry(18.3, 0.55, 10.3), gantryMat);
+  adminTrim.position.y = 6.2;
+  const adminWin = new THREE.Mesh(new THREE.BoxGeometry(18.15, 1.5, 10.15), bridgeGlassMat);
+  adminWin.position.y = 4.2;
+  const adminRoof = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.35, 10.5), deckMat);
+  adminRoof.position.y = 6.55;
+  adminG.add(adminBody, adminTrim, adminWin, adminRoof);
+  group.add(adminG);
+
+  const outerConnZ1 = gateZ + 29;
+  const outerConnZ2 = gateZ + 82;
+  const outerHaulX = halfW + 38;
+  const railZ = gateZ + 20;
+
+  const outerRoads = [
+    { x: 0, y: 0.016, z: gateZ + 95, w: 20, d: 190 },
+    { x: 0, y: 0.015, z: outerConnZ1, w: 420, d: 12 },
+    { x: 0, y: 0.015, z: outerConnZ2, w: 420, d: 12 },
+    { x: -outerHaulX, y: 0.015, z: 42, w: 10, d: 190 },
+    { x:  outerHaulX, y: 0.015, z: 42, w: 10, d: 190 },
+  ];
+  addWeatheredRoads(group, outerRoads, { asphaltTex, asphaltBumpTex, tint: 0xffffff, fallbackColor: 0x2c333d });
+
+  const portOuterLines = [];
+  const pushOuterDoubleY = (x, z1, z2) => {
+    const len = Math.abs(z2 - z1);
+    if (len < 1.0) return;
+    const cz = (z1 + z2) * 0.5;
+    portOuterLines.push(
+      { x: x - 0.18, y: 0.026, z: cz, rx: -Math.PI / 2, sx: 0.14, sy: len, sz: 1 },
+      { x: x + 0.18, y: 0.026, z: cz, rx: -Math.PI / 2, sx: 0.14, sy: len, sz: 1 }
+    );
+  };
+  pushOuterDoubleY(0, gateZ + 2.5, railZ - 2.4);
+  pushOuterDoubleY(0, railZ + 2.4, outerConnZ1 - 6.8);
+  pushOuterDoubleY(0, outerConnZ1 + 6.8, outerConnZ2 - 6.8);
+  pushOuterDoubleY(0, outerConnZ2 + 6.8, gateZ + 186);
+
+  for (let x = -202; x <= 202; x += 5.6) {
+    if (Math.abs(x) < 12.0 || Math.abs(Math.abs(x) - outerHaulX) < 7.2) continue;
+    portOuterLines.push({ x, y: 0.026, z: outerConnZ1, rx: -Math.PI / 2, sx: 2.4, sy: 0.16, sz: 1 });
+    portOuterLines.push({ x, y: 0.026, z: outerConnZ2, rx: -Math.PI / 2, sx: 2.4, sy: 0.16, sz: 1 });
+  }
+  for (let z = -48; z <= 132; z += 5.4) {
+    if (Math.abs(z - outerConnZ1) < 7.6 || Math.abs(z - outerConnZ2) < 7.6 || Math.abs(z - railZ) < 3.0) continue;
+    portOuterLines.push({ x: -outerHaulX, y: 0.026, z, rx: -Math.PI / 2, sx: 0.15, sy: 2.3, sz: 1 });
+    portOuterLines.push({ x:  outerHaulX, y: 0.026, z, rx: -Math.PI / 2, sx: 0.15, sy: 2.3, sz: 1 });
+  }
+  addInstancedBatch(
+    group,
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.86 }),
+    portOuterLines
+  );
+
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x7b8794, roughness: 0.45, metalness: 0.65 });
+  const tieMat = new THREE.MeshStandardMaterial({ color: 0x4b3f35, roughness: 0.92, flatShading: true });
+  const ballastMat = new THREE.MeshStandardMaterial({ color: 0x5b5d60, roughness: 0.96 });
+  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.62, metalness: 0.45, flatShading: true });
+
+  for (const side of [-1, 1]) {
+    const ballast = new THREE.Mesh(new THREE.BoxGeometry(194, 0.05, 3.2), ballastMat);
+    ballast.position.set(side * 107.5, 0.025, railZ);
+    group.add(ballast);
+  }
+  for (const rz of [railZ - 0.75, railZ + 0.75]) {
+    const rLeft = new THREE.Mesh(new THREE.BoxGeometry(194, 0.14, 0.14), railMat);
+    rLeft.position.set(-107.5, 0.11, rz);
+    const rRight = new THREE.Mesh(new THREE.BoxGeometry(194, 0.14, 0.14), railMat);
+    rRight.position.set(107.5, 0.11, rz);
+    group.add(rLeft, rRight);
+  }
+  const railTies = [];
+  for (let tx = -202; tx <= 202; tx += 1.4) {
+    if (Math.abs(tx) < 10.6 || Math.abs(Math.abs(tx) - outerHaulX) < 5.4) continue;
+    railTies.push({ x: tx, y: 0.055, z: railZ, sx: 0.24, sy: 0.07, sz: 2.35 });
+  }
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), tieMat, railTies);
+
+  const railCarBeds = [];
+  const railCarBogies = [];
+  const railCarWheels = [];
+  const railCarBoxes = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 8; i++) {
+      const rx = side * (22 + i * 14.2);
+      if (Math.abs(Math.abs(rx) - outerHaulX) < 12.5) continue;
+      railCarBeds.push({ x: rx, y: 0.62, z: railZ, sx: 13.4, sy: 0.24, sz: 2.72 });
+      for (const bxOff of [-4.6, 4.6]) {
+        railCarBogies.push({ x: rx + bxOff, y: 0.40, z: railZ, sx: 2.2, sy: 0.24, sz: 1.95 });
+        for (const wxOff of [-0.65, 0.65]) {
+          railCarWheels.push({ x: rx + bxOff + wxOff, y: 0.36, z: railZ - 0.76, rx: Math.PI / 2 });
+          railCarWheels.push({ x: rx + bxOff + wxOff, y: 0.36, z: railZ + 0.76, rx: Math.PI / 2 });
+        }
+      }
+      railCarBoxes.push({ x: rx, y: 2.06, z: railZ, sx: 12.2, sy: 2.64, sz: 2.55, color: containerCols[i % containerCols.length] });
+    }
+  }
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), chassisMat, railCarBeds, { castShadow: true });
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), chassisMat, railCarBogies);
+  addInstancedBatch(group, new THREE.CylinderGeometry(0.24, 0.24, 0.16, 8), railMat, railCarWheels);
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, flatShading: true }), railCarBoxes, { castShadow: true });
+
+  const farWhBodies = [];
+  const farWhStripes = [];
+  const farWhRoofs = [];
+  const farContainers = [];
+  const farTanks = [];
+  const whTints = [0xcbd5e1, 0xb8c4d1, 0xd4dce6, 0xe2eef8];
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55, flatShading: true });
+
+  for (let gx = -182; gx <= 182; gx += 28) {
+    for (let gz = -38; gz <= 178; gz += 26) {
+      if (Math.abs(gx) < halfW + 14 && gz < gateZ + 22) continue;
+      if (Math.abs(gx) < 16 && gz > gateZ) continue;
+      if (Math.abs(gz - railZ) < 12 || Math.abs(gz - (gateZ + 29)) < 12 || Math.abs(gz - (gateZ + 82)) < 12) continue;
+      if (Math.abs(Math.abs(gx) - (halfW + 38)) < 12) continue;
+
+      const px = gx + (rng() - 0.5) * 3.5;
+      const pz = gz + (rng() - 0.5) * 3.5;
+      const roll = rng();
+
+      if (pz < 10 && roll < 0.68) {
+        for (let r = -1; r <= 1; r++) {
+          const stackH = 1 + Math.floor(rng() * 3);
+          for (let lv = 0; lv < stackH; lv++) {
+            farContainers.push({
+              x: px + r * 3.1,
+              y: 1.3 + lv * 2.62,
+              z: pz,
+              sx: 2.5,
+              sy: 2.6,
+              sz: 7.6,
+              color: containerCols[Math.floor(rng() * containerCols.length)],
+            });
+          }
+        }
+      } else if (roll < 0.76) {
+        const bw = 15 + rng() * 7;
+        const bd = 11 + rng() * 6;
+        const bh = 6.2 + rng() * 4.5;
+        farWhBodies.push({ x: px, y: bh * 0.5, z: pz, sx: bw, sy: bh, sz: bd, color: whTints[Math.floor(rng() * whTints.length)] });
+        farWhStripes.push({ x: px, y: bh - 0.75, z: pz, sx: bw + 0.2, sy: 0.55, sz: bd + 0.2 });
+        farWhRoofs.push({ x: px, y: bh + 0.2, z: pz, sx: bw + 0.6, sy: 0.45, sz: bd + 0.6 });
+      } else {
+        for (const dx of [-4.2, 4.2]) {
+          const th = 6.5 + rng() * 5.0;
+          const tr = 3.0 + rng() * 1.3;
+          farTanks.push({ x: px + dx, y: th * 0.5, z: pz, sx: tr, sy: th, sz: tr, color: 0xe2e8f0 });
+        }
+      }
+    }
+  }
+
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, flatShading: true }), farWhBodies);
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), trimMat, farWhStripes);
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), deckMat, farWhRoofs);
+  addInstancedBatch(group, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.26, flatShading: true }), farContainers);
+  addInstancedBatch(group, new THREE.CylinderGeometry(1, 1, 1, 12), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.45, flatShading: true }), farTanks);
+
+  addHorizonHillRing(group, {
+    innerR: 162,
+    outerR: 225,
+    count: 42,
+    colors: [0x64748b, 0x526173, 0x5d7267],
+    minH: 16,
+    maxH: 34,
+    minRad: 28,
+    maxRad: 50,
+    rng,
+    skipNorth: true,
+  });
+}
+
+export function buildBiomeEnvironment(levelGroup, level, theme, sharedTex = {}) {
   const biomeId = level.biome || (level.isTruck ? 'industrial' : 'suburb');
   const rng = createSeededRng(`biome_scenery_v3_${level.id}_${biomeId}`);
   const entrance = computeLotEntrance(level);
@@ -2880,10 +3587,24 @@ export function buildBiomeEnvironment(levelGroup, level, theme) {
     isNight: Boolean(theme?.isNight),
     isGolden: theme?.id === 'golden',
     entrance,
+    asphaltTex: sharedTex.asphaltTex || null,
+    asphaltBumpTex: sharedTex.asphaltBumpTex || null,
+    concreteTex: sharedTex.concreteTex || null,
+    concreteBumpTex: sharedTex.concreteBumpTex || null,
+    pouredConcreteTex: sharedTex.pouredConcreteTex || null,
+    pouredConcreteBumpTex: sharedTex.pouredConcreteBumpTex || null,
+    grassTex: sharedTex.grassTex || null,
+    grassBumpTex: sharedTex.grassBumpTex || null,
+    dirtTex: sharedTex.dirtTex || null,
+    dirtBumpTex: sharedTex.dirtBumpTex || null,
   };
 
   if (level.isFreeRoam) {
-    buildFreeRoamCityScenery(levelGroup, level, opts);
+    if (level.isPortFreeRoam) {
+      buildFreeRoamPortScenery(levelGroup, level, opts);
+    } else {
+      buildFreeRoamCityScenery(levelGroup, level, opts);
+    }
     return;
   }
 

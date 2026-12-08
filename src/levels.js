@@ -1,22 +1,18 @@
-// Handcrafted 3D parking levels for both Car Mode (6 lots) and Truck & Trailer Mode (4 freight yards).
-// Coordinate convention:
-//   XZ ground plane centered at (0, 0).
-//   heading = 0 -> +Z (South), Math.PI -> -Z (North), +PI/2 -> +X (East), -PI/2 -> -X (West).
-
 import { getOBBCorners } from './physics.js';
+import { buildCarLevelPack, buildTruckLevelPack } from './levelPack.js';
 
 export const CAR_PALETTE = [
-  0x2589f5, // crisp low-poly electric blue
-  0x65c92b, // bright lime green
-  0xf59e0b, // vibrant tangerine orange
-  0xfacc15, // bright sport yellow
-  0xe2e8f0, // clean pearl white
-  0xef4444, // racing red
-  0x22b8cf, // vivid cyan-teal
-  0x8b5cf6, // sleek violet
-  0x64748b, // modern gunmetal
-  0xd97706, // warm amber-bronze
-  0x34d399, // mint emerald
+  0x2589f5,
+  0x65c92b,
+  0xf59e0b,
+  0xfacc15,
+  0xe2e8f0,
+  0xef4444,
+  0x22b8cf,
+  0x8b5cf6,
+  0x64748b,
+  0xd97706,
+  0x34d399,
 ];
 
 export const VEHICLE_SIZES = {
@@ -34,15 +30,13 @@ const H_S = 0;
 const H_E = Math.PI / 2;
 const H_W = -Math.PI / 2;
 
-export const CAR_LEVELS = [
-  // =========================================================================
-  // CAR LEVEL 1: Sunny Bay — Suburban plaza with island turn & cone chicane
-  // =========================================================================
+const BASE_CAR_LEVELS = [
   {
     id: 1,
     mode: 'car',
     name: 'Sunny Bay',
     biome: 'suburb',
+    surface: 'asphalt',
     difficulty: 'Easy',
     parTime: 24,
     tip: 'Round the island and reverse into the bay.',
@@ -109,14 +103,12 @@ export const CAR_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // CAR LEVEL 2: Curbside Parallel — Downtown block weave + parallel squeeze
-  // =========================================================================
   {
     id: 2,
     mode: 'car',
     name: 'Curbside Parallel',
     biome: 'city',
+    surface: 'asphalt',
     difficulty: 'Medium',
     parTime: 28,
     tip: 'Weave around the median and parallel park.',
@@ -149,7 +141,6 @@ export const CAR_LEVELS = [
       { x:  3.15, z: 11.2, rot: H_S, type: 'sedan', color: CAR_PALETTE[5] },
       { x:  6.30, z: 11.2, rot: H_N, type: 'hatch', color: CAR_PALETTE[10] },
       { x:  9.45, z: 11.2, rot: H_N, type: 'sedan', color: CAR_PALETTE[8] },
-      // Stopped delivery van forcing a chicane on the lower avenue
       { x: -3.2, z: 3.2, rot: H_E, type: 'van', color: CAR_PALETTE[2] },
     ],
     islands: [
@@ -180,14 +171,12 @@ export const CAR_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // CAR LEVEL 3: Tight Aisle — Coastal pillar deck hairpin
-  // =========================================================================
   {
     id: 3,
     mode: 'car',
     name: 'Tight Aisle',
     biome: 'coastal',
+    surface: 'asphalt',
     difficulty: 'Medium',
     parTime: 30,
     tip: 'Loop the pillar deck and back into bay.',
@@ -263,14 +252,12 @@ export const CAR_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // CAR LEVEL 4: Courtyard Bend
-  // =========================================================================
   {
     id: 4,
     mode: 'car',
     name: 'Courtyard Bend',
     biome: 'rural',
+    surface: 'asphalt',
     difficulty: 'Hard',
     parTime: 30,
     tip: 'Round the island and reverse in.',
@@ -330,14 +317,12 @@ export const CAR_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // CAR LEVEL 5: Twin Aisles
-  // =========================================================================
   {
     id: 5,
     mode: 'car',
     name: 'Twin Aisles',
     biome: 'industrial',
+    surface: 'asphalt',
     difficulty: 'Hard',
     parTime: 30,
     tip: 'Loop the aisle and back into bay.',
@@ -407,14 +392,12 @@ export const CAR_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // CAR LEVEL 6: Valet Master
-  // =========================================================================
   {
     id: 6,
     mode: 'car',
     name: 'Valet Master',
     biome: 'city',
+    surface: 'asphalt',
     difficulty: 'Expert',
     parTime: 38,
     tip: 'Clear the aisle and back into VIP bay.',
@@ -479,20 +462,16 @@ export const CAR_LEVELS = [
   },
 ];
 
-// =============================================================================
-// TRUCK & TRAILER MODE — 4 Handcrafted Freight Yards & Loading Docks!
-// Rig dimensions: Cab 2.34x5.1 + Trailer 2.44x8.4 (total ~11.4m long)
-// =============================================================================
-export const TRUCK_LEVELS = [
-  // =========================================================================
-  // TRUCK LEVEL 1: Open Freight Yard — Wide loading dock back-in
-  // =========================================================================
+export const CAR_LEVELS = buildCarLevelPack(BASE_CAR_LEVELS);
+
+const BASE_TRUCK_LEVELS = [
   {
     id: 1,
     mode: 'truck',
     isTruck: true,
     name: 'Open Freight Yard',
     biome: 'industrial',
+    surface: 'asphalt',
     difficulty: 'Easy',
     parTime: 35,
     tip: 'Pull past dock and back trailer in.',
@@ -512,11 +491,9 @@ export const TRUCK_LEVELS = [
       { x: -13.8, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[3] },
       { x:  -9.2, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[0] },
       { x:  -4.6, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[7] },
-      // Target dock at x = 0.0
       { x:   4.6, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[2] },
       { x:   9.2, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[4] },
       { x:  13.8, z: -15.4, rot: H_S, type: 'trailer', color: CAR_PALETTE[1] },
-      // Service vans parked far south out of the maneuvering apron
       { x: -14.0, z:  18.5, rot: H_E, type: 'van',     color: CAR_PALETTE[7] },
       { x:  -7.5, z:  18.5, rot: H_E, type: 'suv',     color: CAR_PALETTE[0] },
       { x:  14.0, z:  18.5, rot: H_W, type: 'van',     color: CAR_PALETTE[3] },
@@ -542,15 +519,13 @@ export const TRUCK_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // TRUCK LEVEL 2: Curbside Freight — Parallel semi-trailer drop-off
-  // =========================================================================
   {
     id: 2,
     mode: 'truck',
     isTruck: true,
     name: 'Curbside Freight',
     biome: 'rural',
+    surface: 'asphalt',
     difficulty: 'Medium',
     parTime: 44,
     tip: 'Angle the trailer into the side pocket.',
@@ -565,7 +540,6 @@ export const TRUCK_LEVELS = [
     parkedCars: [
       { x: -19.0, z: -11.5, rot: H_E, type: 'trailer', color: CAR_PALETTE[0] },
       { x:  20.5, z: -11.5, rot: H_E, type: 'trailer', color: CAR_PALETTE[2] },
-      // Across the wide distribution road
       { x: -16.0, z:  12.5, rot: H_N, type: 'van',     color: CAR_PALETTE[3] },
       { x:  -9.0, z:  12.5, rot: H_N, type: 'suv',     color: CAR_PALETTE[4] },
       { x:  -2.0, z:  12.5, rot: H_N, type: 'van',     color: CAR_PALETTE[1] },
@@ -593,15 +567,13 @@ export const TRUCK_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // TRUCK LEVEL 3: Corner Depot — Wide L-turn around warehouse courtyard
-  // =========================================================================
   {
     id: 3,
     mode: 'truck',
     isTruck: true,
     name: 'Corner Depot',
     biome: 'coastal',
+    surface: 'asphalt',
     difficulty: 'Hard',
     parTime: 52,
     tip: 'Swing wide around island to back in.',
@@ -615,17 +587,13 @@ export const TRUCK_LEVELS = [
     ],
     parkedCars: [
       { x: 21.8, z: -13.1, rot: H_W, type: 'trailer', color: CAR_PALETTE[4] },
-      // Target at z = -8.5
       { x: 21.8, z:  -3.9, rot: H_W, type: 'trailer', color: CAR_PALETTE[0] },
-      // North wall service fleet
       { x: -12.0, z: -21.2, rot: H_S, type: 'van',     color: CAR_PALETTE[7] },
       { x:  -7.5, z: -21.2, rot: H_S, type: 'suv',     color: CAR_PALETTE[2] },
       { x:  -3.0, z: -21.2, rot: H_S, type: 'van',     color: CAR_PALETTE[3] },
     ],
     islands: [
-      // SE Depot Courtyard
       { x:  9.5, z:  12.5, width: 27.0, length: 18.0, rot: 0, trees: 4 },
-      // NW Corner planter
       { x: -23.5, z: -19.5, width: 6.5, length: 6.5, rot: 0, trees: 2 },
     ],
     pillars: [
@@ -647,15 +615,13 @@ export const TRUCK_LEVELS = [
     ],
   },
 
-  // =========================================================================
-  // TRUCK LEVEL 4: Logistics Terminal — Multi-lane hub & tight reverse dock
-  // =========================================================================
   {
     id: 4,
     mode: 'truck',
     isTruck: true,
     name: 'Logistics Terminal',
     biome: 'city',
+    surface: 'asphalt',
     difficulty: 'Expert',
     parTime: 65,
     tip: 'Clear the pillars and back into Bay 2.',
@@ -669,17 +635,13 @@ export const TRUCK_LEVELS = [
     ],
     parkedCars: [
       { x: 23.2, z:  8.0, rot: H_W, type: 'trailer', color: CAR_PALETTE[3] },
-      // Target at z = 12.6
       { x: 23.2, z: 17.2, rot: H_W, type: 'trailer', color: CAR_PALETTE[9] },
-      // Parked trailers on north side
       { x:  12.0, z: -21.5, rot: H_E, type: 'trailer', color: CAR_PALETTE[2] },
       { x: -16.0, z:  21.5, rot: H_E, type: 'trailer', color: CAR_PALETTE[1] },
       { x:  -4.0, z:  21.5, rot: H_E, type: 'van',     color: CAR_PALETTE[7] },
     ],
     islands: [
-      // Central freight divider island (leaves wide turnaround east of x = 3)
       { x:  -8.0, z: -2.0, width: 22.0, length: 6.0, rot: 0, trees: 3 },
-      // SE corner curb
       { x:  21.0, z: 22.2, width: 14.0, length: 3.2, rot: 0, trees: 2 },
     ],
     pillars: [
@@ -704,20 +666,202 @@ export const TRUCK_LEVELS = [
   },
 ];
 
-// =========================================================================
-// DOWNTOWN CITY FREE ROAM MAP (Logical Real-World Urban District)
-// Unified 54m x 42m city grid (120m x 96m drivable district):
-//   - Main St (x=0, 14m) & Market St (z=0, 12m) central crossroads
-//   - West/East St (x=±54, 12m) & North/South Ave (z=±42, 12m) perimeter avenues
-//   - 4 large, logical 41m x 30m city blocks:
-//       NW: Old Town Shops & Corner Café (curbside parallel parking)
-//       NE: Central Civic Park & Glass Library (continuous sidewalk park)
-//       SW: Midtown Shops wrapping an enclosed Municipal Parking Lot (mid-block driveways)
-//       SE: Commerce Plaza Tower & enclosed Rear Freight Service Yard (East St truck gate)
-//   - Strict Right-Hand Traffic (RHT) across every lane, stop bar, arrow, and parked car!
-// =========================================================================
+export const TRUCK_LEVELS = buildTruckLevelPack(BASE_TRUCK_LEVELS);
+
+export function createTruckFreeRoamLevel() {
+  const portBlocks = [
+    {
+      id: 'port_yard_a',
+      x: -30,
+      z: -23,
+      width: 36,
+      length: 18,
+      kind: 'container_yard',
+      hasRTG: true,
+      stacks: [
+        { ox: -12.0, oz: -4.2, tiers: 3, color: 0xdc2626 },
+        { ox:  -3.6, oz: -4.2, tiers: 2, color: 0x2563eb },
+        { ox:   4.8, oz: -4.2, tiers: 3, color: 0xea580c },
+        { ox:  12.6, oz: -4.2, tiers: 2, color: 0x0d9488 },
+        { ox: -12.0, oz:  4.2, tiers: 2, color: 0x4f46e5 },
+        { ox:  -3.6, oz:  4.2, tiers: 3, color: 0xd97706 },
+        { ox:   4.8, oz:  4.2, tiers: 2, color: 0x059669 },
+        { ox:  12.6, oz:  4.2, tiers: 3, color: 0xdc2626 },
+      ],
+    },
+    {
+      id: 'port_yard_b',
+      x: 30,
+      z: -23,
+      width: 36,
+      length: 18,
+      kind: 'container_yard',
+      hasRTG: true,
+      isReefer: true,
+      stacks: [
+        { ox: -12.0, oz: -4.2, tiers: 2, color: 0xf1f5f9 },
+        { ox:  -3.6, oz: -4.2, tiers: 3, color: 0xf8fafc },
+        { ox:   4.8, oz: -4.2, tiers: 2, color: 0x0284c7 },
+        { ox:  12.6, oz: -4.2, tiers: 3, color: 0xe2e8f0 },
+        { ox: -12.0, oz:  4.2, tiers: 3, color: 0x2563eb },
+        { ox:  -3.6, oz:  4.2, tiers: 2, color: 0xf1f5f9 },
+        { ox:   4.8, oz:  4.2, tiers: 3, color: 0x0d9488 },
+        { ox:  12.6, oz:  4.2, tiers: 2, color: 0xea580c },
+      ],
+    },
+    {
+      id: 'port_wh_1',
+      x: -32,
+      z: 24,
+      width: 36,
+      length: 16,
+      kind: 'warehouse',
+      label: 'WH-01',
+      wallColor: 0xcbd5e1,
+      trimColor: 0xf59e0b,
+      roofColor: 0x475569,
+      height: 8.2,
+      dockFace: 'north',
+      dockDoors: 5,
+    },
+    {
+      id: 'port_wh_2',
+      x: 32,
+      z: 24,
+      width: 36,
+      length: 16,
+      kind: 'warehouse',
+      label: 'COLD-02',
+      wallColor: 0xe2eef8,
+      trimColor: 0x0284c7,
+      roofColor: 0x334155,
+      height: 8.6,
+      dockFace: 'north',
+      dockDoors: 5,
+      isColdStorage: true,
+    },
+  ];
+
+  const stsCranes = [
+    { x: -28.0, railNorthZ: -53.4, railSouthZ: -41.8, legSpanX: 18.4, color: 0xea580c },
+    { x:  28.0, railNorthZ: -53.4, railSouthZ: -41.8, legSpanX: 18.4, color: 0xf59e0b },
+  ];
+
+  const weighbridge = { x: -26.0, z: 45.5, width: 4.4, length: 16.5 };
+
+  const freeRoamBays = [
+    { id: 'fr_p1', label: 'Berth 1 Crane Transfer',   x: -28.0, z: -47.2, rot: H_E, width: 3.5, length: 15.0, parallel: true },
+    { id: 'fr_p2', label: 'Berth 2 Crane Transfer',   x:  28.0, z: -47.2, rot: H_E, width: 3.5, length: 15.0, parallel: true },
+    { id: 'fr_p3', label: 'Warehouse #1 Dock Bay 3',  x: -32.0, z:   8.3, rot: H_N, width: 3.6, length: 14.8, anyDirection: false },
+    { id: 'fr_p4', label: 'Cold-Storage Dock Bay 3',  x:  32.0, z:   8.3, rot: H_N, width: 3.6, length: 14.8, anyDirection: false },
+    { id: 'fr_p5', label: 'East Chassis Staging',     x:  58.6, z:  16.0, rot: H_N, width: 3.5, length: 15.0, parallel: true },
+    { id: 'fr_p6', label: 'Customs Weighbridge',      x: -26.0, z:  45.5, rot: H_E, width: 3.5, length: 15.0, parallel: true },
+  ];
+
+  const parkedCars = [
+    { x: -44.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[0] },
+    { x: -38.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[2] },
+    { x: -26.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[5] },
+    { x: -20.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[4] },
+    { x:  20.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[6] },
+    { x:  26.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[4] },
+    { x:  38.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[0] },
+    { x:  44.0, z:  11.0, rot: H_N, type: 'trailer', color: CAR_PALETTE[3] },
+    { x:  58.6, z:  -1.5, rot: H_N, type: 'trailer', color: CAR_PALETTE[8] },
+    { x:  58.6, z:  33.5, rot: H_N, type: 'trailer', color: CAR_PALETTE[1] },
+    { x:  22.0, z:  46.8, rot: H_E, type: 'van',     color: CAR_PALETTE[4], parallel: true },
+    { x:  29.5, z:  46.8, rot: H_E, type: 'pickup',  color: CAR_PALETTE[3], parallel: true },
+    { x:  36.5, z:  46.8, rot: H_E, type: 'van',     color: CAR_PALETTE[2], parallel: true },
+  ];
+
+  const pillars = [];
+  for (const cr of stsCranes) {
+    pillars.push(
+      { x: cr.x - cr.legSpanX * 0.5, z: cr.railSouthZ, size: 1.5, isCraneLeg: true },
+      { x: cr.x + cr.legSpanX * 0.5, z: cr.railSouthZ, size: 1.5, isCraneLeg: true }
+    );
+  }
+
+  const lamps = [
+    { x: -47.2, z: -31.2 },
+    { x: -12.8, z: -31.2 },
+    { x:  12.8, z: -31.2 },
+    { x:  47.2, z: -31.2 },
+    { x: -47.2, z: -14.8 },
+    { x:  47.2, z: -14.8 },
+    { x: -46.0, z:  51.6 },
+    { x: -15.0, z:  51.6 },
+    { x:  15.0, z:  51.6 },
+    { x:  46.0, z:  51.6 },
+  ];
+
+  const bays = [
+    ...freeRoamBays.map((b) => ({ ...b, isTarget: true })),
+    ...parkedCars
+      .filter((pc) => pc.type !== 'trailer')
+      .map((pc) => ({
+        x: pc.x,
+        z: pc.z,
+        rot: pc.rot,
+        parallel: Boolean(pc.parallel),
+        width: 2.9,
+        length: 6.2,
+      })),
+  ];
+
+  return {
+    id: 'free_roam_truck',
+    mode: 'truck',
+    isTruck: true,
+    isFreeRoam: true,
+    isPortFreeRoam: true,
+    name: 'Harbor Port Terminal',
+    biome: 'industrial',
+    difficulty: 'Open',
+    parTime: 0,
+    tip: 'Back into warehouse docks, pull under berth cranes, or hit the weighbridge.',
+    lot: { width: 132, height: 104 },
+    start: { x: 4.2, z: 22.0, heading: H_N },
+    target: freeRoamBays[2],
+    freeRoamBays,
+    cityBlocks: portBlocks,
+    stsCranes,
+    weighbridge,
+    crosswalks: [],
+    trafficLights: [],
+    bays,
+    parkedCars,
+    islands: [],
+    pillars,
+    lamps,
+    cones: [
+      { x: -13.6, z:  14.8 },
+      { x:  13.6, z:  14.8 },
+      { x: -35.5, z:  42.2 },
+      { x: -16.5, z:  42.2 },
+    ],
+    arrows: [
+      { x:   4.2, z:  16.0, rot: H_N },
+      { x:  -4.2, z:  16.0, rot: H_S },
+      { x:   4.2, z: -22.0, rot: H_N },
+      { x:  -4.2, z: -22.0, rot: H_S },
+      { x: -30.0, z:  -8.2, rot: H_W },
+      { x: -30.0, z:  -2.8, rot: H_E },
+      { x:  30.0, z:  -8.2, rot: H_W },
+      { x:  30.0, z:  -2.8, rot: H_E },
+      { x: -28.0, z: -38.8, rot: H_W },
+      { x:  28.0, z: -34.8, rot: H_E },
+      { x: -59.5, z:  16.0, rot: H_S },
+      { x:  55.8, z: -22.0, rot: H_N },
+    ],
+  };
+}
+
 export function createFreeRoamLevel(modeId = 'car') {
-  const isTruck = modeId === 'truck';
+  if (modeId === 'truck') {
+    return createTruckFreeRoamLevel();
+  }
+  const isTruck = false;
 
   const cityGrid = {
     mainW: 14,
@@ -730,7 +874,6 @@ export function createFreeRoamLevel(modeId = 'car') {
   };
 
   const cityBlocks = [
-    // --- NW BLOCK: Old Town Retail & Corner Café (x: -48..-7, z: -36..-6, 41m x 30m) ---
     {
       id: 'nw_oldtown',
       x: -27.5,
@@ -764,7 +907,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       busStop: { ox: -19.0, oz: -4.6, rot: -Math.PI / 2 },
     },
 
-    // --- NE BLOCK: Central Civic Park & Glass Library (x: +7..+48, z: -36..-6, 41m x 30m) ---
     {
       id: 'ne_civic_park',
       x: 27.5,
@@ -801,9 +943,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       ],
     },
 
-    // --- SW BLOCK: Midtown Shops enclosing a real Municipal Surface Parking Lot ---
-    // (Outer footprint x: -48..-7, z: +6..+36; mid-block driveways off Market St & Main St!)
-    // West retail row (x: -48..-36, z: +6..+36)
     {
       id: 'sw_west_shops',
       x: -42,
@@ -824,7 +963,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox: -4.8, oz: -5.4 },
       ],
     },
-    // South boutique row (x: -36..-7, z: +25.5..+36) — low-rise for clear camera sightlines
     {
       id: 'sw_south_shops',
       x: -21.5,
@@ -843,7 +981,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       ],
       busStop: { ox: 0.0, oz: 4.1, rot: 0 },
     },
-    // Market St north sidewalk border west of lot driveway (x: -36..-26.5, z: +6..+9)
     {
       id: 'sw_north_w',
       x: -31.25,
@@ -857,7 +994,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox:  2.4, oz: 0.0 },
       ],
     },
-    // Market St north sidewalk border east of lot driveway + corner plaza (x: -18.5..-7, z: +6..+9)
     {
       id: 'sw_north_e',
       x: -12.75,
@@ -871,7 +1007,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox:  2.0, oz: 0.0 },
       ],
     },
-    // Main St east sidewalk border north of lot driveway + parking pay kiosk (x: -10..-7, z: +9..+13.5)
     {
       id: 'sw_east_n',
       x: -8.5,
@@ -881,7 +1016,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       style: 'sidewalk_border',
       parkingBooth: { ox: -0.2, oz: 0.6 },
     },
-    // Main St east sidewalk border south of lot driveway (x: -10..-7, z: +21.5..+25.5)
     {
       id: 'sw_east_s',
       x: -8.5,
@@ -892,9 +1026,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       trees: [{ ox: 0.0, oz: 0.0 }],
     },
 
-    // --- SE BLOCK: Commerce Plaza Tower & Enclosed Rear Commercial Service Yard ---
-    // (Outer footprint x: +7..+48, z: +6..+36; 12m commercial service gate off East St!)
-    // West commercial tower & plaza half (x: +7..+26, z: +6..+36)
     {
       id: 'se_commerce_tower',
       x: 16.5,
@@ -921,7 +1052,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox: -8.2, oz: 7.4 },
       ],
     },
-    // Market St continuous sidewalk wall framing north edge of service yard (x: +26..+48, z: +6..+9.5)
     {
       id: 'se_yard_north',
       x: 37,
@@ -936,7 +1066,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox:  7.0, oz: 0.0 },
       ],
     },
-    // South Ave continuous sidewalk wall framing south edge of service yard (x: +26..+48, z: +32.5..+36)
     {
       id: 'se_yard_south',
       x: 37,
@@ -951,7 +1080,6 @@ export function createFreeRoamLevel(modeId = 'car') {
         { ox:  7.0, oz: 0.0 },
       ],
     },
-    // East St north service-gate pier + small gatehouse (x: +45..+48, z: +9.5..+15)
     {
       id: 'se_gate_north',
       x: 46.5,
@@ -961,7 +1089,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       style: 'sidewalk_border',
       parkingBooth: { ox: 0.0, oz: 1.0 },
     },
-    // East St south service-gate pier (x: +45..+48, z: +27..+32.5)
     {
       id: 'se_gate_south',
       x: 46.5,
@@ -973,28 +1100,23 @@ export function createFreeRoamLevel(modeId = 'car') {
     },
   ];
 
-  // Crosswalks + right-hand traffic stop bars at every downtown intersection (full curb-to-curb spans!)
   const crosswalks = [
-    // Central Main St & Market St 4-way signalized intersection
     { x:   0.0, z:  -7.4, rot: 0, width: 13.6, stopBarOffset: -1.9 },
     { x:   0.0, z:   7.4, rot: 0, width: 13.6, stopBarOffset:  1.9 },
     { x:  -8.4, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
     { x:   8.4, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
-    // Main St meets North Ave & South Ave
     { x:   0.0, z: -34.6, rot: 0, width: 13.6, stopBarOffset:  1.9 },
     { x:   0.0, z:  34.6, rot: 0, width: 13.6, stopBarOffset: -1.9 },
     { x:  -8.4, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
     { x:   8.4, z: -42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
     { x:  -8.4, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
     { x:   8.4, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
-    // Market St meets West St & East St
     { x: -46.6, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset:  1.9 },
     { x:  46.6, z:   0.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
     { x: -54.0, z:  -7.4, rot: 0, width: 11.6, stopBarOffset: -1.9 },
     { x: -54.0, z:   7.4, rot: 0, width: 11.6, stopBarOffset:  1.9 },
     { x:  54.0, z:  -7.4, rot: 0, width: 11.6, stopBarOffset: -1.9 },
     { x:  54.0, z:   7.4, rot: 0, width: 11.6, stopBarOffset:  1.9 },
-    // Corner intersections (NW, NE, SW, SE)
     { x: -54.0, z: -34.6, rot: 0, width: 11.6, stopBarOffset:  1.9 },
     { x:  54.0, z: -34.6, rot: 0, width: 11.6, stopBarOffset:  1.9 },
     { x: -54.0, z:  34.6, rot: 0, width: 11.6, stopBarOffset: -1.9 },
@@ -1005,7 +1127,6 @@ export function createFreeRoamLevel(modeId = 'car') {
     { x:  46.6, z:  42.0, rot: Math.PI / 2, width: 11.6, stopBarOffset: -1.9 },
   ];
 
-  // Traffic signal poles seated cleanly on the 4 corners of Main St & Market St
   const trafficLights = [
     { x: -8.0, z: -7.0, rot: 0 },
     { x:  8.0, z: -7.0, rot: -Math.PI / 2 },
@@ -1013,7 +1134,6 @@ export function createFreeRoamLevel(modeId = 'car') {
     { x: -8.0, z:  7.0, rot: Math.PI / 2 },
   ];
 
-  // All bays strictly follow right-hand traffic on streets and real stall orientations in lots/yards!
   const freeRoamBays = isTruck
     ? [
         { id: 'fr_t1', label: 'North Ave Freight Stop',   x:  27.5, z: -37.8, rot: H_E, width: 3.4, length: 15.0, parallel: true },
@@ -1032,51 +1152,36 @@ export function createFreeRoamLevel(modeId = 'car') {
         { id: 'fr_c8', label: 'Commerce Service Bay',     x:  29.4, z:  20.0, rot: H_E, width: 2.95, length: 5.6, anyDirection: false },
       ];
 
-  // Every street-parked NPC car strictly obeys right-hand traffic!
-  //   West curb = H_S | East curb = H_N | North curb = H_W | South curb = H_E
   const parkedCars = isTruck
     ? [
-        // Docked semi-trailer & delivery van inside the Commerce Rear Service Yard
         { x:  31.0, z:  13.6, rot: H_E, type: 'trailer', color: CAR_PALETTE[0] },
         { x:  29.4, z:  27.4, rot: H_E, type: 'van',     color: CAR_PALETTE[4] },
-        // Old Town Main St southbound curb cars
         { x:  -5.5, z: -27.6, rot: H_S, type: 'sedan',   color: CAR_PALETTE[5], parallel: true },
         { x:  -5.5, z: -16.0, rot: H_S, type: 'suv',     color: CAR_PALETTE[2], parallel: true },
-        // Civic Park Main St northbound curb car
         { x:   5.5, z: -22.0, rot: H_N, type: 'hatch',   color: CAR_PALETTE[6], parallel: true },
-        // Midtown Municipal Parking Lot commuter cars (off the street!)
         { x: -30.5, z:  22.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[1] },
         { x: -23.9, z:  22.4, rot: H_N, type: 'suv',     color: CAR_PALETTE[3] },
         { x: -17.3, z:  22.4, rot: H_N, type: 'hatch',   color: CAR_PALETTE[7] },
-        // Outer avenue right-hand curb ambience
         { x: -27.5, z: -46.5, rot: H_W, type: 'pickup',  color: CAR_PALETTE[9], parallel: true },
         { x:  27.5, z:  46.5, rot: H_E, type: 'sedan',   color: CAR_PALETTE[8], parallel: true },
         { x:  58.5, z: -21.0, rot: H_N, type: 'suv',     color: CAR_PALETTE[3], parallel: true },
       ]
     : [
-        // Flanking Main St Parallel (NW block East curb -> West side of Main St -> Southbound H_S)
         { x:  -5.5, z: -27.6, rot: H_S, type: 'sedan',   color: CAR_PALETTE[0], parallel: true },
         { x:  -5.5, z: -14.4, rot: H_S, type: 'suv',     color: CAR_PALETTE[4], parallel: true },
-        // Flanking Civic Park Parallel (NE block West curb -> East side of Main St -> Northbound H_N)
         { x:   5.5, z: -27.6, rot: H_N, type: 'hatch',   color: CAR_PALETTE[6], parallel: true },
         { x:   5.5, z: -14.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[2], parallel: true },
-        // Flanking Market St Parallel (NE block South curb -> North side of Market St -> Westbound H_W)
         { x:  20.4, z:  -4.6, rot: H_W, type: 'sedan',   color: CAR_PALETTE[5], parallel: true },
         { x:  33.6, z:  -4.6, rot: H_W, type: 'hatch',   color: CAR_PALETTE[3], parallel: true },
-        // Flanking North Ave Parallel (NW block North curb -> South side of North Ave -> Eastbound H_E)
         { x: -33.6, z: -37.6, rot: H_E, type: 'pickup',  color: CAR_PALETTE[9], parallel: true },
         { x: -20.4, z: -37.6, rot: H_E, type: 'sedan',   color: CAR_PALETTE[1], parallel: true },
-        // Midtown Municipal Parking Lot — South row (all nose-out / back-in against South shop curb)
         { x: -30.5, z:  22.4, rot: H_N, type: 'suv',     color: CAR_PALETTE[6] },
         { x: -23.9, z:  22.4, rot: H_N, type: 'sedan',   color: CAR_PALETTE[2] },
         { x: -20.6, z:  22.4, rot: H_N, type: 'van',     color: CAR_PALETTE[7] },
         { x: -14.0, z:  22.4, rot: H_N, type: 'hatch',   color: CAR_PALETTE[1] },
-        // Midtown Municipal Parking Lot — West row (flanking Midtown Side Bay)
         { x: -32.9, z:  12.4, rot: H_E, type: 'sedan',   color: CAR_PALETTE[4] },
-        // Commerce Rear Service Yard (flanking Commerce Service Bay)
         { x:  29.4, z:  15.0, rot: H_E, type: 'van',     color: CAR_PALETTE[8] },
         { x:  29.4, z:  25.0, rot: H_E, type: 'sedan',   color: CAR_PALETTE[3] },
-        // Authentic neighborhood street-parked cars on outer & side curbs (strict Right-Hand Traffic!)
         { x:  24.0, z: -46.5, rot: H_W, type: 'sedan',   color: CAR_PALETTE[0], parallel: true },
         { x:  30.6, z: -46.5, rot: H_W, type: 'hatch',   color: CAR_PALETTE[5], parallel: true },
         { x: -27.5, z: -46.5, rot: H_W, type: 'suv',     color: CAR_PALETTE[3], parallel: true },
@@ -1101,7 +1206,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       })),
   ];
 
-  // Streetlamps neatly seated along the sidewalk edges of all 4 downtown blocks
   const lamps = [
     { x:  -8.0, z: -21.0 },
     { x: -46.8, z: -34.8 },
@@ -1149,7 +1253,6 @@ export function createFreeRoamLevel(modeId = 'car') {
       { x: 27.0, z: 10.6 },
       { x: 27.0, z: 31.4 },
     ],
-    // Strict right-hand traffic directional arrows on every main street segment
     arrows: [
       { x:   2.6, z: -21.0, rot: H_N },
       { x:  -2.6, z:  21.0, rot: H_S },
@@ -1165,25 +1268,21 @@ export const MODES = {
   car: {
     id: 'car',
     title: 'Car Mode',
-    subtitle: 'Compact Coupe · 6 Parking Lots',
-    badge: '6 LOTS',
+    subtitle: 'Compact Coupe · 61 Parking Lots',
+    badge: '61 LOTS',
     levels: CAR_LEVELS,
   },
   truck: {
     id: 'truck',
     title: 'Truck & Trailer',
-    subtitle: 'Articulated Semi-Rig · 4 Freight Yards',
-    badge: '4 DOCKS',
+    subtitle: 'Articulated Semi-Rig · 61 Freight Yards',
+    badge: '61 DOCKS',
     levels: TRUCK_LEVELS,
   },
 };
 
-// Backwards-compatible alias
 export const LEVELS = CAR_LEVELS;
 
-/**
- * Precompute static OBB colliders for a level so physics stays super fast.
- */
 export function buildLevelColliders(level) {
   const colliders = [];
 

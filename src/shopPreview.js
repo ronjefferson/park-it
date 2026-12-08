@@ -1,10 +1,65 @@
-// Interactive 3D Showroom Turntable Preview for the ParkIt Garage Shop.
-// Renders the exact gameplay 3D model for any hovered/selected car, truck cab, or trailer
-// with auto-rotation, drag-to-spin 360°, and clean GPU disposal.
-
 import * as THREE from 'three';
 import { buildShopPreviewMesh, createShopSharedTextures } from './scene.js';
 import { getContactShadowTex } from './lowpoly.js';
+
+function buildLowPolyCoinMesh() {
+  const group = new THREE.Group();
+
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.24,
+    metalness: 0.56,
+    flatShading: true,
+  });
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    roughness: 0.2,
+    metalness: 0.62,
+    flatShading: true,
+  });
+  const recessMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    roughness: 0.34,
+    metalness: 0.48,
+    flatShading: true,
+  });
+  const crestMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    roughness: 0.16,
+    metalness: 0.68,
+    flatShading: true,
+  });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.92, 0.24, 10), goldMat);
+  body.rotation.x = Math.PI / 2;
+  group.add(body);
+
+  const frontRecess = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.26, 10), recessMat);
+  frontRecess.rotation.x = Math.PI / 2;
+  group.add(frontRecess);
+
+  const rimGeo = new THREE.TorusGeometry(0.76, 0.115, 5, 10);
+  const frontRim = new THREE.Mesh(rimGeo, rimMat);
+  frontRim.position.z = 0.085;
+  group.add(frontRim);
+
+  const backRim = new THREE.Mesh(rimGeo, rimMat);
+  backRim.position.z = -0.085;
+  group.add(backRim);
+
+  const crestOuter = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), crestMat);
+  crestOuter.scale.set(0.85, 1.15, 0.38);
+  crestOuter.position.z = 0.13;
+  group.add(crestOuter);
+
+  const crestBack = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), crestMat);
+  crestBack.scale.set(0.85, 1.15, 0.38);
+  crestBack.position.z = -0.13;
+  group.add(crestBack);
+
+  group.rotation.set(-0.18, 0.44, -0.1);
+  return group;
+}
 
 export class ShopPreviewStage {
   constructor(container) {
@@ -20,10 +75,9 @@ export class ShopPreviewStage {
     this.activeKey = null;
     this.meshCache = new Map();
     this.thumbCache = new Map();
-    this._thumbQueue = [];
-    this._thumbQueuedKeys = new Set();
-    this._thumbScheduled = false;
-    this._thumbStudio = null;
+    this.thumbQueue = [];
+    this.thumbRafId = null;
+    this.coinIconUrl = null;
     this._lastW = 0;
     this._lastH = 0;
 
@@ -38,7 +92,17 @@ export class ShopPreviewStage {
     this.camera.position.set(0, 2.35, 6.2);
     this.camera.lookAt(0, 0.72, 0);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    const isMobile =
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth <= 820;
+    this._isMobile = isMobile;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      precision: 'highp',
+      powerPreference: isMobile ? 'default' : 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
@@ -47,7 +111,6 @@ export class ShopPreviewStage {
     this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
 
-    // Showroom textures (never disposed between preview swaps)
     this.textures = createShopSharedTextures();
     this._sharedTextures = new Set([
       this.textures.glassTex,
@@ -57,7 +120,6 @@ export class ShopPreviewStage {
       getContactShadowTex(),
     ]);
 
-    // Studio 3-point arcade showroom lighting
     const hemi = new THREE.HemisphereLight(0xf0f7ff, 0x263147, 0.95);
     this.scene.add(hemi);
 
@@ -81,7 +143,6 @@ export class ShopPreviewStage {
     rim.position.set(-7, 5, -6);
     this.scene.add(rim);
 
-    // Showroom turntable pedestal + glowing outer accent ring
     this.turntable = new THREE.Group();
     this.scene.add(this.turntable);
 
@@ -108,7 +169,6 @@ export class ShopPreviewStage {
     this.modelSlot = new THREE.Group();
     this.turntable.add(this.modelSlot);
 
-    // Drag-to-rotate 360°
     const el = this.renderer.domElement;
     el.style.cursor = 'grab';
     el.addEventListener('pointerdown', (e) => {
@@ -119,7 +179,6 @@ export class ShopPreviewStage {
       try {
         el.setPointerCapture(e.pointerId);
       } catch {
-        // ignore
       }
     });
     el.addEventListener('pointermove', (e) => {
@@ -156,6 +215,18 @@ export class ShopPreviewStage {
     }
   }
 
+  _getOrBuildMesh(category, item) {
+    const key = `${category}:${item.id}`;
+    let mesh = this.meshCache.get(key);
+    if (!mesh) {
+      mesh = buildShopPreviewMesh(category, item, this.textures);
+      mesh.visible = false;
+      this.meshCache.set(key, mesh);
+      this.modelSlot.add(mesh);
+    }
+    return mesh;
+  }
+
   showItem(category, item) {
     const key = `${category}:${item.id}`;
     if (this.activeKey === key && this.activeMesh) {
@@ -166,17 +237,14 @@ export class ShopPreviewStage {
       this.activeMesh.visible = false;
     }
 
-    let mesh = this.meshCache.get(key);
-    if (!mesh) {
-      mesh = buildShopPreviewMesh(category, item, this.textures);
-      this.meshCache.set(key, mesh);
+    const mesh = this._getOrBuildMesh(category, item);
+    if (mesh.parent !== this.modelSlot) {
       this.modelSlot.add(mesh);
     }
     mesh.visible = true;
     this.activeMesh = mesh;
     this.activeKey = key;
 
-    // Frame camera ideally for Cars, Truck Cabs, and Long Trailers!
     if (category === 'trailer') {
       this.camera.position.set(0, 3.6, 11.4);
       this.camera.lookAt(0, 1.45, 0);
@@ -191,7 +259,6 @@ export class ShopPreviewStage {
       this.turntable.scale.setScalar(1.0);
     }
 
-    // Nice 3/4 hero front-angle start whenever switching items
     this.yaw = 0.68;
     this.targetYaw = 0.68;
     this.turntable.rotation.y = this.yaw;
@@ -237,24 +304,13 @@ export class ShopPreviewStage {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  _ensureThumbStudio() {
-    if (this._thumbStudio) return this._thumbStudio;
-    const w = 240;
-    const h = 140;
+  _ensureThumbScene() {
+    if (this._thumbStage) return this._thumbStage;
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, w / h, 0.2, 80);
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      powerPreference: 'high-performance',
-    });
-    renderer.setPixelRatio(1);
-    renderer.setSize(w, h, false);
-    renderer.setClearColor(0x000000, 0);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    scene.background = null;
+    const camera = new THREE.PerspectiveCamera(34, 240 / 140, 0.2, 80);
 
-    const hemi = new THREE.HemisphereLight(0xf4f9ff, 0x263147, 1.1);
+    const hemi = new THREE.HemisphereLight(0xf4f9ff, 0x263147, 1.15);
     scene.add(hemi);
     const key = new THREE.DirectionalLight(0xfff6e8, 2.2);
     key.position.set(6, 10, 8);
@@ -267,43 +323,74 @@ export class ShopPreviewStage {
     slot.rotation.y = 0.72;
     scene.add(slot);
 
-    const textures = createShopSharedTextures();
-    const sharedTextures = new Set([
-      textures.glassTex,
-      textures.frontFasciaTex,
-      textures.rearFasciaTex,
-      textures.hazardTex,
-      getContactShadowTex(),
-    ]);
-
-    this._thumbStudio = { scene, camera, renderer, slot, textures, sharedTextures };
-    return this._thumbStudio;
+    this._thumbStage = { scene, camera, slot };
+    return this._thumbStage;
   }
 
-  _disposeThumbTree(root, sharedTextures) {
-    if (!root) return;
-    const geos = new Set();
-    const mats = new Set();
-    root.traverse((obj) => {
-      if (obj.geometry) geos.add(obj.geometry);
-      if (obj.material) {
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
-        else mats.add(obj.material);
+  getCoinIconUrl() {
+    if (this.coinIconUrl) return this.coinIconUrl;
+
+    const scene = new THREE.Scene();
+    scene.background = null;
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
+    camera.position.set(0, 0.18, 3.35);
+    camera.lookAt(0, 0, 0);
+
+    const hemi = new THREE.HemisphereLight(0xfffbeb, 0x78350f, 1.25);
+    scene.add(hemi);
+    const key = new THREE.DirectionalLight(0xfff7d6, 2.45);
+    key.position.set(4, 6, 6);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xfde68a, 1.1);
+    rim.position.set(-5, -2, 4);
+    scene.add(rim);
+
+    const coin = buildLowPolyCoinMesh();
+    scene.add(coin);
+
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevPR = this.renderer.getPixelRatio();
+    const prevExposure = this.renderer.toneMappingExposure;
+    const prevShadows = this.renderer.shadowMap.enabled;
+
+    let dataUrl = '';
+    try {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.toneMappingExposure = 1.2;
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(96, 96, false);
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(scene, camera);
+      dataUrl = this.renderer.domElement.toDataURL('image/png');
+    } finally {
+      this._disposeObjectTree(coin);
+      this.renderer.shadowMap.enabled = prevShadows;
+      this.renderer.toneMappingExposure = prevExposure;
+      this.renderer.setPixelRatio(prevPR);
+      this.renderer.setSize(
+        Math.max(1, Math.round(prevSize.x || this._lastW || 540)),
+        Math.max(1, Math.round(prevSize.y || this._lastH || 200)),
+        false
+      );
+      if (this.activeMesh) {
+        this.renderer.render(this.scene, this.camera);
       }
-    });
-    for (const g of geos) g.dispose();
-    for (const m of mats) {
-      if (m.map && !sharedTextures.has(m.map)) m.map.dispose();
-      m.dispose();
     }
+
+    if (dataUrl) this.coinIconUrl = dataUrl;
+    return this.coinIconUrl || '';
   }
 
   _captureThumbnailNow(category, item) {
     const key = `${category}:${item.id}`;
     if (this.thumbCache.has(key)) return this.thumbCache.get(key);
 
-    const st = this._ensureThumbStudio();
-    const mesh = buildShopPreviewMesh(category, item, st.textures);
+    const st = this._ensureThumbScene();
+    const mesh = this._getOrBuildMesh(category, item);
+    const wasVisible = mesh.visible;
+    mesh.visible = true;
     st.slot.add(mesh);
 
     if (category === 'trailer') {
@@ -317,50 +404,86 @@ export class ShopPreviewStage {
       st.camera.lookAt(0, 0.58, 0);
     }
 
-    st.renderer.render(st.scene, st.camera);
-    const dataUrl = st.renderer.domElement.toDataURL('image/png');
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevPR = this.renderer.getPixelRatio();
+    const prevExposure = this.renderer.toneMappingExposure;
+    const prevShadows = this.renderer.shadowMap.enabled;
 
-    st.slot.remove(mesh);
-    this._disposeThumbTree(mesh, st.sharedTextures);
+    let dataUrl = '';
+    try {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.toneMappingExposure = 1.18;
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(240, 140, false);
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(st.scene, st.camera);
+      dataUrl = this.renderer.domElement.toDataURL('image/png');
+    } finally {
+      this.modelSlot.add(mesh);
+      mesh.visible = wasVisible;
+      this.renderer.shadowMap.enabled = prevShadows;
+      this.renderer.toneMappingExposure = prevExposure;
+      this.renderer.setPixelRatio(prevPR);
+      this.renderer.setSize(
+        Math.max(1, Math.round(prevSize.x || this._lastW || 540)),
+        Math.max(1, Math.round(prevSize.y || this._lastH || 200)),
+        false
+      );
+      if (this.activeMesh) {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
 
-    this.thumbCache.set(key, dataUrl);
+    if (dataUrl) this.thumbCache.set(key, dataUrl);
     return dataUrl;
   }
 
-  /**
-   * Request a crisp 3D-rendered PNG thumbnail of the actual vehicle/trailer model.
-   * Cached thumbnails return immediately; uncached ones capture 1-per-frame to keep UI stutter-free!
-   */
+  _pumpThumbQueue() {
+    this.thumbRafId = null;
+    if (this.thumbQueue.length === 0) return;
+
+    const batch = this.thumbQueue.splice(0, 2);
+    for (const job of batch) {
+      const url = this._captureThumbnailNow(job.category, job.item);
+      if (url && typeof job.onReady === 'function') {
+        job.onReady(url);
+      }
+    }
+
+    if (this.thumbQueue.length > 0) {
+      this.thumbRafId = requestAnimationFrame(() => this._pumpThumbQueue());
+    }
+  }
+
   requestThumbnail(category, item, onReady) {
     const key = `${category}:${item.id}`;
-    const cached = this.thumbCache.get(key);
-    if (cached) {
-      onReady(cached);
+    if (this.thumbCache.has(key)) {
+      if (typeof onReady === 'function') onReady(this.thumbCache.get(key));
       return;
     }
-    this._thumbQueue.push({ key, category, item, onReady });
-    if (!this._thumbScheduled) {
-      this._thumbScheduled = true;
-      const pump = () => {
-        if (this._thumbQueue.length === 0) {
-          this._thumbScheduled = false;
-          return;
-        }
-        const job = this._thumbQueue.shift();
-        const url = this._captureThumbnailNow(job.category, job.item);
-        job.onReady(url);
-        if (this._thumbQueue.length > 0) {
-          requestAnimationFrame(pump);
-        } else {
-          this._thumbScheduled = false;
-        }
-      };
-      requestAnimationFrame(pump);
+    this.thumbQueue.push({ category, item, onReady });
+    if (!this.thumbRafId) {
+      this.thumbRafId = requestAnimationFrame(() => this._pumpThumbQueue());
+    }
+  }
+
+  getCachedThumbnail(category, item) {
+    return this.thumbCache.get(`${category}:${item.id}`) || this._captureThumbnailNow(category, item);
+  }
+
+  clearThumbQueue() {
+    this.thumbQueue.length = 0;
+    if (this.thumbRafId) {
+      cancelAnimationFrame(this.thumbRafId);
+      this.thumbRafId = null;
     }
   }
 
   stop() {
     this.running = false;
+    this.clearThumbQueue();
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

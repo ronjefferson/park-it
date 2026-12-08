@@ -1,17 +1,13 @@
-// Lightweight local Redis shim implementing the exact @devvit/web/server Redis subset
-// used by ParkIt (Strings, Hashes, Sorted Sets, TTL).
-// Powers live /api/* endpoints during local `npm run dev` and automated backend tests!
-
 import fs from 'node:fs';
 import path from 'node:path';
 
 export class LocalRedisStore {
   constructor(persistPath = null) {
     this.persistPath = persistPath;
-    this.strings = new Map(); // key -> string
-    this.hashes = new Map(); // key -> Map(field -> string)
-    this.zsets = new Map(); // key -> Map(member -> number)
-    this.expiries = new Map(); // key -> epochMs
+    this.strings = new Map();
+    this.hashes = new Map();
+    this.zsets = new Map();
+    this.expiries = new Map();
     this._saveTimer = null;
 
     if (this.persistPath) {
@@ -54,7 +50,6 @@ export class LocalRedisStore {
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(this.persistPath, JSON.stringify(payload, null, 2), 'utf8');
     } catch {
-      // Ignore local dev persistence errors
     }
   }
 
@@ -83,7 +78,6 @@ export class LocalRedisStore {
         }
       }
     } catch {
-      // Start fresh if file is malformed
     }
   }
 

@@ -1,13 +1,5 @@
-// Stylized Fortnite / World of Warcraft procedural geometry & hand-painted texture kit.
-// Zero external assets — generates beveled chunky silhouettes, painterly brush gradients,
-// stylized sky-glint glass, lush meadow turf, and soft grounded contact shadows.
-
 import * as THREE from 'three';
 
-/**
- * Creates a centered, chunky beveled 3D box (signature stylized Fortnite/WoW silhouette
- * where edges catch warm sunlight highlights instead of razor-sharp CAD corners).
- */
 export function createBeveledBox(w, h, d, radius = 0.09) {
   const r = Math.min(radius, w * 0.28, h * 0.28, d * 0.28);
   if (r < 0.015) {
@@ -59,10 +51,6 @@ function makeRng(seed) {
   };
 }
 
-/**
- * Painterly hand-brushed surface texture (white-tinted so multiplying with any material color
- * gives rich WoW/Fortnite brushstrokes + subtle warm highlight & deeper base tone).
- */
 export function createStylizedPaintTexture() {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -71,11 +59,9 @@ export function createStylizedPaintTexture() {
   const ctx = canvas.getContext('2d');
   const rand = makeRng(4242);
 
-  // Seamless bright base so multiplying with any color stays vibrant & tile-seam-free
   ctx.fillStyle = '#f5f4f8';
   ctx.fillRect(0, 0, size, size);
 
-  // Seamless hand-painted broad WoW/Fortnite brushstrokes (wrapped across edges!)
   for (let i = 0; i < 160; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -108,10 +94,6 @@ export function createStylizedPaintTexture() {
   return tex;
 }
 
-/**
- * Stylized Fortnite-style windshield texture: deep saturated sky-teal glass with crisp
- * diagonal specular paint-glint streaks!
- */
 export function createStylizedGlassTexture() {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -126,7 +108,6 @@ export function createStylizedGlassTexture() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Iconic bold cartoon/Fortnite diagonal sky reflection slashes
   ctx.fillStyle = 'rgba(220, 246, 255, 0.34)';
   ctx.beginPath();
   ctx.moveTo(30, 0);
@@ -145,7 +126,6 @@ export function createStylizedGlassTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Bright top sky-rim glaze
   const rim = ctx.createLinearGradient(0, 0, 0, 48);
   rim.addColorStop(0, 'rgba(200, 240, 255, 0.38)');
   rim.addColorStop(1, 'rgba(200, 240, 255, 0)');
@@ -157,9 +137,6 @@ export function createStylizedGlassTexture() {
   return tex;
 }
 
-/**
- * Hand-painted cool indigo-slate stylized asphalt (keeps vibrant vehicles popping like Fortnite!).
- */
 export function createStylizedAsphaltTexture() {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -171,7 +148,6 @@ export function createStylizedAsphaltTexture() {
   ctx.fillStyle = '#363d4f';
   ctx.fillRect(0, 0, size, size);
 
-  // Soft painterly patches (subtle cool blue-slate & warm charcoal strokes)
   for (let i = 0; i < 180; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -189,7 +165,6 @@ export function createStylizedAsphaltTexture() {
     ctx.fill();
   }
 
-  // Stylized tiny pebble flecks
   for (let i = 0; i < 420; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -198,7 +173,6 @@ export function createStylizedAsphaltTexture() {
     ctx.fillRect(x, y, s, s);
   }
 
-  // Subtle stylized hand-drawn tarmac cracks
   ctx.strokeStyle = 'rgba(20, 24, 38, 0.22)';
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
@@ -223,9 +197,6 @@ export function createStylizedAsphaltTexture() {
   return tex;
 }
 
-/**
- * Lush stylized Fortnite/WoW meadow grass texture with warm sunlit painterly patches.
- */
 export function createStylizedGrassTexture() {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -237,7 +208,6 @@ export function createStylizedGrassTexture() {
   ctx.fillStyle = '#5eb857';
   ctx.fillRect(0, 0, size, size);
 
-  // Soft sunlit yellow-green & cool emerald painterly blotches
   for (let i = 0; i < 160; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -255,7 +225,6 @@ export function createStylizedGrassTexture() {
     ctx.fill();
   }
 
-  // Stylized grass tuft strokes
   ctx.lineCap = 'round';
   for (let i = 0; i < 240; i++) {
     const x = rand() * size;
@@ -277,9 +246,6 @@ export function createStylizedGrassTexture() {
   return tex;
 }
 
-/**
- * Stylized warm limestone/concrete curb block texture with chunky painted joints.
- */
 export function createStylizedCurbTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -290,13 +256,11 @@ export function createStylizedCurbTexture() {
   ctx.fillStyle = '#e6dfd3';
   ctx.fillRect(0, 0, 256, 128);
 
-  // Subtle warm stone brush variation
   for (let i = 0; i < 70; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(255,250,240,0.14)' : 'rgba(130,118,108,0.1)';
     ctx.fillRect(rand() * 256, rand() * 128, 12 + rand() * 26, 6 + rand() * 14);
   }
 
-  // Chunky stone block joints
   ctx.strokeStyle = 'rgba(100, 92, 88, 0.35)';
   ctx.lineWidth = 4;
   for (let x = 64; x < 256; x += 64) {
@@ -314,10 +278,6 @@ export function createStylizedCurbTexture() {
   return tex;
 }
 
-/**
- * Soft dark painterly contact-shadow blob placed just above the asphalt under vehicles
- * so every stylized car & semi looks grounded, weighty, and punchy.
- */
 let _cachedShadowTex = null;
 export function getContactShadowTex() {
   if (_cachedShadowTex) return _cachedShadowTex;

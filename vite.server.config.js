@@ -9,8 +9,6 @@ const nodeBuiltins = new Set([
   ...builtinModules.map((m) => `node:${m}`),
 ]);
 
-// Bundles src/server/index.js + express + @devvit/web/server into a single self-contained
-// CommonJS file at dist/server/index.cjs as required by Reddit Devvit Web.
 export default defineConfig({
   ssr: {
     noExternal: true,
