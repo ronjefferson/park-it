@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🅿️ ParkIt — 3D Daily Precision Parking
+# ParkIt — 3D Daily Precision Parking
 
 **A bite-sized 3D precision parking daily game built natively for Reddit.**
 
@@ -18,7 +18,7 @@
 
 ---
 
-## 🎮 How to Play
+## How to Play
 
 1. **Daily Challenges (Car & Truck)**
    - Every UTC day brings a fresh **Daily Car** map (from a **55-map** shuffled cycle) and a fresh **Daily Truck & Trailer** map (from a **57-map** shuffled cycle) — completely separate from Practice so everyone on Reddit plays the same fresh maps each day.
@@ -39,7 +39,7 @@
 
 ---
 
-## 🕹️ Controls
+## Controls
 
 | Platform | Drive / Steer | Camera & Actions |
 | --- | --- | --- |
@@ -48,7 +48,7 @@
 
 ---
 
-## 🧱 Tech Stack
+## Tech Stack
 
 | Layer | Technology | Role |
 | --- | --- | --- |
@@ -60,7 +60,7 @@
 
 ---
 
-## 🤖 Reddit Devvit Web Integration
+## Reddit Devvit Web Integration
 
 - **Inline & Expanded Mode**: Clean non-scrolling inline launch card inside the Reddit feed that transitions smoothly into full-screen Expanded Mode on play (PC & Mobile).
 - **Authoritative Devvit Redis Persistence**: Per-user isolated profiles (`coins`, `owned`/`equipped` vehicles, streaks, practice records, daily attempts, ghost replays, and daily/cumulative sorted-set leaderboards) with server-side run/trajectory verification, rate limiting, and daily practice coin caps.
@@ -69,7 +69,7 @@
 
 ---
 
-## 🚀 Local Development & Deployment
+## Local Development & Deployment
 
 ```powershell
 # Install dependencies
@@ -92,6 +92,6 @@ npx devvit install r/<your-test-subreddit>
 
 ---
 
-## 📖 Architecture
+## Architecture
 
 For full technical details on the rendering pipeline, vehicle physics, level pools, API endpoints, and Redis schema, see [ARCHITECTURE.md](./ARCHITECTURE.md).
